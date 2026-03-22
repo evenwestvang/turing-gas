@@ -7,7 +7,8 @@ let package = Package(
     targets: [
         .target(
             name: "BFF",
-            path: "Sources/BFF"
+            path: "Sources/BFF",
+            resources: [.process("Shaders")]
         ),
         .executableTarget(
             name: "BFFExecutable",
