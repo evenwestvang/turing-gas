@@ -5,10 +5,19 @@ let package = Package(
     name: "BFF",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(
+        .target(
             name: "BFF",
-            path: "Sources",
-            resources: [.process("Shaders")]
+            path: "Sources/BFF"
+        ),
+        .executableTarget(
+            name: "BFFExecutable",
+            dependencies: ["BFF"],
+            path: "Sources/BFFExecutable"
+        ),
+        .testTarget(
+            name: "BFFTests",
+            dependencies: ["BFF"],
+            path: "Tests/BFFTests"
         )
     ]
 )

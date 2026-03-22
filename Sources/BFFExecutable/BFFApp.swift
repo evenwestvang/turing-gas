@@ -1,4 +1,5 @@
 import SwiftUI
+import BFF
 
 @main
 struct BFFApp: App {
