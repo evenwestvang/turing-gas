@@ -22,33 +22,99 @@ struct VisualParams {
     uint gridHeight;
     float2 viewOffset;
     float viewScale;
+    float zoomLevel;
+    uint l1GridWidth;
+    uint l2GridWidth;
 };
+
+// Map entropy value to a color: low entropy (ordered) -> red, high entropy (random) -> blue
+static float4 entropyToColor(float entropy) {
+    // Clamp to [0, 1]
+    float e = clamp(entropy, 0.0f, 1.0f);
+    // Low entropy = red (interesting structure), high entropy = blue (random noise)
+    float r = (1.0f - e);
+    float g = 0.15f * (1.0f - abs(e - 0.5f) * 2.0f);
+    float b = e;
+    return float4(r, g, b, 1.0f);
+}
 
 fragment float4 soup_fragment(
     VertexOut in [[stage_in]],
     device const uchar* soup [[buffer(0)]],
-    constant VisualParams& params [[buffer(1)]]
+    constant VisualParams& params [[buffer(1)]],
+    device const float* l1Summary [[buffer(2)]],
+    device const float* l2Summary [[buffer(3)]]
 ) {
     float2 uv = in.uv;
-    float px = uv.x * float(params.gridWidth);
-    float py = uv.y * float(params.gridHeight);
 
-    int ix = int(px);
-    int iy = int(py);
+    // Transform UV from screen space to world (grid) space using viewOffset and viewScale
+    float wx = params.viewOffset.x + uv.x * params.viewScale;
+    float wy = params.viewOffset.y + uv.y * params.viewScale;
 
-    if (ix < 0 || iy < 0 || uint(ix) >= params.gridWidth || uint(iy) >= params.gridHeight) {
-        return float4(0.04, 0.04, 0.04, 1.0);
+    // Background color
+    float4 bg = float4(0.04f, 0.04f, 0.04f, 1.0f);
+
+    if (params.zoomLevel < 1.0f) {
+        // L1 summary level: 256x256 grid
+        float l1Scale = float(params.l1GridWidth) / float(params.gridWidth);
+        float l1x = wx * l1Scale;
+        float l1y = wy * l1Scale;
+
+        int ix = int(l1x);
+        int iy = int(l1y);
+
+        if (ix < 0 || iy < 0 || uint(ix) >= params.l1GridWidth || uint(iy) >= params.l1GridWidth) {
+            return bg;
+        }
+
+        uint idx = uint(iy) * params.l1GridWidth + uint(ix);
+        if (idx >= params.l1GridWidth * params.l1GridWidth) {
+            return bg;
+        }
+
+        float entropy = l1Summary[idx];
+        return entropyToColor(entropy);
     }
+    else if (params.zoomLevel < 2.5f) {
+        // L2 summary level: 1024x1024 grid
+        float l2Scale = float(params.l2GridWidth) / float(params.gridWidth);
+        float l2x = wx * l2Scale;
+        float l2y = wy * l2Scale;
 
-    uint programIdx = uint(iy) * params.gridWidth + uint(ix);
-    if (programIdx >= params.population) {
-        return float4(0.04, 0.04, 0.04, 1.0);
+        int ix = int(l2x);
+        int iy = int(l2y);
+
+        if (ix < 0 || iy < 0 || uint(ix) >= params.l2GridWidth || uint(iy) >= params.l2GridWidth) {
+            return bg;
+        }
+
+        uint idx = uint(iy) * params.l2GridWidth + uint(ix);
+        if (idx >= params.l2GridWidth * params.l2GridWidth) {
+            return bg;
+        }
+
+        float entropy = l2Summary[idx];
+        return entropyToColor(entropy);
     }
+    else {
+        // Raw soup level: read first 3 bytes of each program as RGB
+        int ix = int(wx);
+        int iy = int(wy);
 
-    uint offset = programIdx * params.tapeLength;
-    uchar r = soup[offset];
-    uchar g = soup[offset + 1];
-    uchar b = soup[offset + 2];
+        if (ix < 0 || iy < 0 || uint(ix) >= params.gridWidth || uint(iy) >= params.gridHeight) {
+            return bg;
+        }
 
-    return float4(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, 1.0);
+        uint programIdx = uint(iy) * params.gridWidth + uint(ix);
+        if (programIdx >= params.population) {
+            return bg;
+        }
+
+        uint offset = programIdx * params.tapeLength;
+        uchar r = soup[offset];
+        uchar g = soup[offset + 1];
+        uchar b = soup[offset + 2];
+
+        return float4(float(r) / 255.0f, float(g) / 255.0f, float(b) / 255.0f, 1.0f);
+    }
 }

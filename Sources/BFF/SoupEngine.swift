@@ -26,6 +26,7 @@ public final class SoupEngine {
     public let config: SoupConfig
     public private(set) var generation: UInt64 = 0
     public let entropyTracker = EntropyTracker()
+    public let zoomState = ZoomState()
 
     private let frameSemaphore = DispatchSemaphore(value: 3)
 
@@ -186,6 +187,26 @@ struct SoupParamsMetal {
     var tapeLength: UInt32
     var maxSteps: UInt32
     var interactionsPerFrame: UInt32
+}
+
+@Observable
+public final class ZoomState {
+    public var zoomLevel: Float = 0.0
+    public var panOffset: SIMD2<Float> = .zero
+    public var gridWidth: UInt32 = 0
+
+    public var breadcrumbText: String {
+        let zoomPct = Int(zoomLevel / 4.0 * 100)
+        let x = Int(panOffset.x)
+        let y = Int(panOffset.y)
+        if zoomLevel < 1.0 {
+            return "L1 Overview (\(zoomPct)% zoom)"
+        } else if zoomLevel < 2.5 {
+            return "L2 Detail  pos (\(x), \(y))  (\(zoomPct)% zoom)"
+        } else {
+            return "Program View  pos (\(x), \(y))  (\(zoomPct)% zoom)"
+        }
+    }
 }
 
 public enum SoupError: Error, LocalizedError {

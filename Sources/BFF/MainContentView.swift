@@ -17,7 +17,21 @@ public struct MainContentView: View {
             )
 
             HStack(spacing: 0) {
-                SoupView(engine: engine)
+                ZStack(alignment: .topLeading) {
+                    SoupView(engine: engine)
+
+                    // Breadcrumb overlay
+                    Text(engine.zoomState.breadcrumbText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.8))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.5))
+                        .cornerRadius(4)
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+
                 SidebarView(
                     entropyTracker: engine.entropyTracker,
                     generation: engine.generation

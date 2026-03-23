@@ -7,6 +7,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     let renderPipeline: MTLRenderPipelineState
     private var visualParams: VisualParams
 
+    // Zoom/pan state
+    var zoomLevel: Float = 0.0       // 0.0 = L1 overview, 4.0 = max zoom (single program)
+    var panOffset: SIMD2<Float> = .zero  // offset in program-grid-space coordinates
+
     init(engine: SoupEngine, mtkView: MTKView) throws {
         self.engine = engine
 
@@ -32,7 +36,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             gridWidth: gridWidth,
             gridHeight: gridHeight,
             viewOffset: SIMD2<Float>(0, 0),
-            viewScale: 1.0
+            viewScale: Float(gridWidth),
+            zoomLevel: 0.0,
+            l1GridWidth: 256,
+            l2GridWidth: 1024
         )
 
         super.init()
@@ -41,6 +48,67 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         mtkView.preferredFramesPerSecond = 60
         mtkView.colorPixelFormat = .bgra8Unorm
         mtkView.clearColor = MTLClearColor(red: 0.04, green: 0.04, blue: 0.04, alpha: 1.0)
+    }
+
+    /// Computes the viewScale from the current zoomLevel.
+    /// At zoom 0.0: viewScale = gridWidth (show everything).
+    /// At zoom 4.0: viewScale = 1.0 (one program fills viewport width).
+    private func computeViewScale() -> Float {
+        let gw = Float(visualParams.gridWidth)
+        return gw * pow(1.0 / gw, zoomLevel / 4.0)
+    }
+
+    /// Zoom towards a specific screen point. delta > 0 = zoom in, delta < 0 = zoom out.
+    func zoom(by delta: Float, at screenPoint: CGPoint, viewSize: CGSize) {
+        let oldScale = computeViewScale()
+
+        // Screen-space normalized [0,1]
+        let sx = Float(screenPoint.x / viewSize.width)
+        let sy = Float(1.0 - screenPoint.y / viewSize.height) // flip Y for Metal UV convention
+
+        // World position under cursor before zoom
+        let worldX = panOffset.x + sx * oldScale
+        let worldY = panOffset.y + sy * oldScale
+
+        // Apply zoom delta
+        zoomLevel = max(0.0, min(4.0, zoomLevel + delta))
+
+        let newScale = computeViewScale()
+
+        // Adjust pan so the world point under cursor stays put
+        panOffset.x = worldX - sx * newScale
+        panOffset.y = worldY - sy * newScale
+
+        clampPan()
+        updateZoomState()
+    }
+
+    /// Pan by screen-space delta (in points).
+    func pan(by deltaX: CGFloat, deltaY: CGFloat, viewSize: CGSize) {
+        let scale = computeViewScale()
+        // Convert screen pixels to grid-space units
+        panOffset.x -= Float(deltaX / viewSize.width) * scale
+        panOffset.y += Float(deltaY / viewSize.height) * scale  // flip Y
+
+        clampPan()
+        updateZoomState()
+    }
+
+    private func clampPan() {
+        let scale = computeViewScale()
+        let maxX = Float(visualParams.gridWidth) - scale
+        let maxY = Float(visualParams.gridHeight) - scale
+        panOffset.x = max(0, min(panOffset.x, maxX))
+        panOffset.y = max(0, min(panOffset.y, maxY))
+    }
+
+    private func updateZoomState() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.engine.zoomState.zoomLevel = self.zoomLevel
+            self.engine.zoomState.panOffset = self.panOffset
+            self.engine.zoomState.gridWidth = self.visualParams.gridWidth
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -62,6 +130,11 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             engine.dispatchStats(commandBuffer: commandBuffer)
         }
 
+        // Update visual params with current zoom/pan
+        visualParams.viewOffset = panOffset
+        visualParams.viewScale = computeViewScale()
+        visualParams.zoomLevel = zoomLevel
+
         // Render pass
         guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
             engine.signalFrame()
@@ -72,6 +145,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         var params = visualParams
         renderEncoder.setFragmentBytes(&params, length: MemoryLayout<VisualParams>.stride, index: 1)
+
+        renderEncoder.setFragmentBuffer(engine.l1SummaryBuffer, offset: 0, index: 2)
+        renderEncoder.setFragmentBuffer(engine.l2SummaryBuffer, offset: 0, index: 3)
 
         renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         renderEncoder.endEncoding()
@@ -112,4 +188,7 @@ struct VisualParams {
     var gridHeight: UInt32
     var viewOffset: SIMD2<Float>
     var viewScale: Float
+    var zoomLevel: Float
+    var l1GridWidth: UInt32
+    var l2GridWidth: UInt32
 }
