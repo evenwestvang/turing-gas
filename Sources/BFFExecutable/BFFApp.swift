@@ -20,6 +20,7 @@ struct BFFApp: App {
                 }
             }
             .frame(minWidth: 1024, minHeight: 768)
+            .navigationTitle(engine.map { "BFF Soup — \($0.config.population) programs" } ?? "BFF Soup")
             .background(Color(red: 0.04, green: 0.04, blue: 0.04))
             .task {
                 do {
@@ -30,5 +31,6 @@ struct BFFApp: App {
             }
         }
         .windowStyle(.titleBar)
+        .defaultSize(width: 1400, height: 900)
     }
 }
