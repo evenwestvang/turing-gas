@@ -10,7 +10,7 @@ struct BFFApp: App {
         WindowGroup {
             Group {
                 if let engine {
-                    SoupView(engine: engine)
+                    MainContentView(engine: engine)
                 } else if let error {
                     Text("Error: \(error)")
                         .foregroundStyle(.red)
