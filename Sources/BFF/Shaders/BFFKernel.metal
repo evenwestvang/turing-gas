@@ -94,10 +94,15 @@ kernel void bff_step(
         if (idxB >= population) idxB = (idxA + 1u) % population;
     }
 
+    // Use 64-bit offsets for soup indexing — with 168M×64 byte soup (10GB),
+    // uint32 overflows at index 67M (idx * 64 > 2^32).
+    ulong offsetA = ulong(idxA) * ulong(tapeLength);
+    ulong offsetB = ulong(idxB) * ulong(tapeLength);
+
     uint totalLen = tapeLength * 2;
     for (uint i = 0; i < tapeLength; i++) {
-        workspace_pool[base + i] = soup[idxA * tapeLength + i];
-        workspace_pool[base + tapeLength + i] = soup[idxB * tapeLength + i];
+        workspace_pool[base + i] = soup[offsetA + i];
+        workspace_pool[base + tapeLength + i] = soup[offsetB + i];
     }
 
     uint ip = 0;
@@ -152,9 +157,10 @@ kernel void bff_step(
         ip = (ip + 1) % totalLen;
     }
 
+    // Only write back B (substrate) — matches paper semantics.
+    // A (actor) is not modified; its tape stays as-is in global memory.
     for (uint i = 0; i < tapeLength; i++) {
-        soup[idxA * tapeLength + i] = workspace_pool[base + i];
-        soup[idxB * tapeLength + i] = workspace_pool[base + tapeLength + i];
+        soup[offsetB + i] = workspace_pool[base + tapeLength + i];
     }
 
     seeds[id] = seed;
