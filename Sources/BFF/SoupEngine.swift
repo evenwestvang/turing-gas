@@ -29,7 +29,6 @@ public final class SoupEngine {
     public let zoomState = ZoomState()
     public var selectedProgramIndex: Int? = nil
 
-    private let frameSemaphore = DispatchSemaphore(value: 3)
 
     public init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -186,13 +185,6 @@ public final class SoupEngine {
         return try device.makeLibrary(source: source, options: nil)
     }
 
-    public func waitForFrame() {
-        frameSemaphore.wait()
-    }
-
-    public func signalFrame() {
-        frameSemaphore.signal()
-    }
 }
 
 // Must match SoupParams in Metal exactly (4 uint32s, tightly packed)

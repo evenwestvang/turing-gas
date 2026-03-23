@@ -15,13 +15,10 @@ struct SoupConfigTests {
         #expect(popLarge == SoupConfig.maxSoupBytes / 64)
     }
 
-    @Test("Auto-tune interactions respects bandwidth budget")
+    @Test("Auto-tune caps interactions at 500K")
     func autoTuneInteractions() {
-        let budget = 9 * 1024 * 1024 * 1024 // 9 GB
-        let pop = 1_700_000_000
-        let interactions = SoupConfig.autoTuneInteractions(population: pop, bandwidthBudget: budget)
-        #expect(interactions > 35_000_000)
-        #expect(interactions < 40_000_000)
+        let interactions = SoupConfig.autoTuneInteractions(population: 16_000_000)
+        #expect(interactions == 500_000)
     }
 
     @Test("Auto-tune caps at population/2 for small populations")

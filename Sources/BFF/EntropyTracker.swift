@@ -79,7 +79,8 @@ public final class EntropyTracker {
     }
 
     private static func compress(_ data: [UInt8]) -> [UInt8] {
-        let bufferSize = data.count
+        // Random data can expand with zlib header; allocate extra space
+        let bufferSize = data.count + data.count / 10 + 64
         var output = [UInt8](repeating: 0, count: bufferSize)
         let compressedSize = compression_encode_buffer(
             &output, bufferSize,
@@ -87,6 +88,7 @@ public final class EntropyTracker {
             nil,
             COMPRESSION_ZLIB
         )
+        if compressedSize == 0 { return data }  // compression failed, treat as 1:1
         return Array(output.prefix(compressedSize))
     }
 }

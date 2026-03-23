@@ -6,6 +6,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     let engine: SoupEngine
     let renderPipeline: MTLRenderPipelineState
     private var visualParams: VisualParams
+    private var frameCount: UInt64 = 0
 
     // Zoom/pan state
     var zoomLevel: Float = 0.0       // 0.0 = L1 overview, 4.0 = max zoom (single program)
@@ -140,21 +141,22 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        engine.waitForFrame()
-
         guard let drawable = view.currentDrawable,
               let passDescriptor = view.currentRenderPassDescriptor,
               let commandBuffer = engine.commandQueue.makeCommandBuffer() else {
-            engine.signalFrame()
             return
         }
 
-        // Compute pass
-        engine.step(commandBuffer: commandBuffer)
+        // Decide if we should compute stats this frame
+        let shouldComputeStats = frameCount == 0 || frameCount % 60 == 0
 
-        if engine.generation % 60 == 0 {
+        // Stats pass BEFORE step so we see the current state (including initial random soup)
+        if shouldComputeStats {
             engine.dispatchStats(commandBuffer: commandBuffer)
         }
+
+        // Compute pass — BFF simulation step
+        engine.step(commandBuffer: commandBuffer)
 
         // Update visual params with current zoom/pan
         visualParams.viewOffset = panOffset
@@ -163,7 +165,6 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         // Render pass
         guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
-            engine.signalFrame()
             return
         }
         renderEncoder.setRenderPipelineState(renderPipeline)
@@ -179,9 +180,11 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         renderEncoder.endEncoding()
 
         commandBuffer.present(drawable)
+
+        let computeStats = shouldComputeStats
         commandBuffer.addCompletedHandler { [weak self] _ in
             guard let self else { return }
-            if self.engine.generation % 60 == 0 {
+            if computeStats {
                 let ptr = self.engine.soupBuffer.contents().bindMemory(
                     to: UInt8.self,
                     capacity: self.engine.config.population * self.engine.config.tapeLength
@@ -201,9 +204,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                     self.engine.l1SummaryData = l1Data
                 }
             }
-            self.engine.signalFrame()
         }
         commandBuffer.commit()
+        frameCount += 1
     }
 }
 

@@ -24,7 +24,14 @@ struct BFFApp: App {
             .background(Color(red: 0.04, green: 0.04, blue: 0.04))
             .task {
                 do {
-                    engine = try SoupEngine()
+                    let e = try SoupEngine()
+                    print("BFF Soup initialized:")
+                    print("  Population: \(e.config.population)")
+                    print("  Tape length: \(e.config.tapeLength)")
+                    print("  Steps/interaction: \(e.config.stepsPerInteraction)")
+                    print("  Interactions/frame: \(e.config.interactionsPerFrame)")
+                    print("  Soup buffer: \(e.config.population * e.config.tapeLength / (1024*1024)) MB")
+                    engine = e
                 } catch {
                     self.error = error.localizedDescription
                 }

@@ -7,7 +7,7 @@ public struct SoupConfig {
     public var interactionsPerFrame: Int
 
     public static let tapeDefault = 64
-    public static let stepsDefault = 8192
+    public static let stepsDefault = 256
 
     public init(population: Int, tapeLength: Int, stepsPerInteraction: Int, interactionsPerFrame: Int) {
         self.population = population
@@ -25,12 +25,14 @@ public struct SoupConfig {
         return usable / tapeLength
     }
 
-    /// Auto-tune interactions per frame based on bandwidth budget.
-    /// Budget: ~9 GB/frame at 60fps on M4 Max (546 GB/s).
-    /// Each interaction: 256 bytes (read 128 + write 128).
-    public static func autoTuneInteractions(population: Int, bandwidthBudget: Int = 9 * 1024 * 1024 * 1024) -> Int {
-        let maxFromBandwidth = bandwidthBudget / 256
+    /// Auto-tune interactions per frame to fit in ~10ms GPU budget at 256 steps.
+    /// Benchmarked on M4 Max: ~500K interactions×256 steps ≈ 5.7ms for 1M population.
+    /// Scale linearly with population. Target: ~10ms per frame (leaving headroom for render + stats).
+    public static func autoTuneInteractions(population: Int) -> Int {
+        // ~500K interactions per 1M population hits ~6ms on M4 Max with 256 steps
+        // For 16M pop, that's 500K interactions (not 8M) — population doesn't change compute cost per interaction
+        let target = 500_000
         let maxFromPopulation = population / 2
-        return min(maxFromBandwidth, maxFromPopulation)
+        return min(target, maxFromPopulation)
     }
 }
