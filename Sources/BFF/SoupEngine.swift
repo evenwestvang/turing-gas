@@ -7,6 +7,7 @@ import CoreGraphics
 public final class SoupEngine {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
+    public let statsQueue: MTLCommandQueue  // separate queue so stats don't block rendering
     public let computePipeline: MTLComputePipelineState
 
     public let soupBuffer: MTLBuffer
@@ -26,7 +27,13 @@ public final class SoupEngine {
     public var miniMapImage: CGImage? = nil
 
     public let config: SoupConfig
+
+    /// Generation counter visible to SwiftUI — updated every 30 steps to avoid
+    /// triggering 120 re-renders/sec of the entire view tree.
     public private(set) var generation: UInt64 = 0
+    @ObservationIgnored
+    private var _rawGeneration: UInt64 = 0
+
     public let entropyTracker = EntropyTracker()
     public let zoomState = ZoomState()
     public var selectedProgramIndex: Int? = nil
@@ -35,6 +42,12 @@ public final class SoupEngine {
     /// For random noise: ~10/256 ≈ 3.9%. Self-replicators push this much higher.
     public var computationalActivity: Double = 0.0
 
+    /// Rolling average frame time in ms — updated sparingly to avoid churn.
+    @ObservationIgnored
+    public var frameTimeMs: Double = 0.0
+    /// Published frame time — updated every 30 frames.
+    public var displayedFrameTimeMs: Double = 0.0
+
 
     public init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -42,10 +55,12 @@ public final class SoupEngine {
         }
         self.device = device
 
-        guard let queue = device.makeCommandQueue() else {
+        guard let queue = device.makeCommandQueue(),
+              let statsQ = device.makeCommandQueue() else {
             throw SoupError.noCommandQueue
         }
         self.commandQueue = queue
+        self.statsQueue = statsQ
 
         // Compile Metal shaders from source (SPM doesn't compile .metal into .metallib)
         let bffLibrary = try Self.compileShader(device: device, resourceName: "BFFKernel")
@@ -139,7 +154,11 @@ public final class SoupEngine {
         encoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadgroupSize)
         encoder.endEncoding()
 
-        generation += 1
+        _rawGeneration += 1
+        // Only update the observable property every 30 steps (~2/sec at 60fps×2 steps)
+        if _rawGeneration % 30 == 0 {
+            generation = _rawGeneration
+        }
     }
 
     /// Read activity counts and compute average. Call from completion handler.

@@ -9,7 +9,7 @@ public final class EntropyTracker {
     public private(set) var topPrograms: [(index: Int, entropy: Double, generation: UInt64)] = []
     public private(set) var instructionFrequencies: [UInt8: Int] = [:]
 
-    private let sampleSize = 10_000
+    private let sampleSize = 1_000
     private let topK = 50
 
     public static let bffCommands: Set<UInt8> = [43, 45, 60, 62, 123, 125, 46, 44, 91, 93]

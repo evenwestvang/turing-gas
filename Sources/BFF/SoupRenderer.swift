@@ -8,6 +8,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     private var visualParams: VisualParams
     private var frameCount: UInt64 = 0
     private var statsInFlight = false  // prevent overlapping stats dispatches
+    private var lastFrameTime: CFAbsoluteTime = 0
 
     // Zoom/pan state
     var zoomLevel: Float = 0.0       // 0.0 = L1 overview, 4.0 = max zoom (single program)
@@ -118,6 +119,17 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     private let stepsPerFrame = 2
 
     func draw(in view: MTKView) {
+        // Frame timing (update rolling average every frame, but only publish to SwiftUI every 30 frames)
+        let now = CFAbsoluteTimeGetCurrent()
+        if lastFrameTime > 0 {
+            let dt = (now - lastFrameTime) * 1000.0
+            engine.frameTimeMs = engine.frameTimeMs * 0.9 + dt * 0.1
+            if frameCount % 30 == 0 {
+                engine.displayedFrameTimeMs = engine.frameTimeMs
+            }
+        }
+        lastFrameTime = now
+
         // Handle program navigate requests (from sidebar entropy ranking)
         if let programIndex = engine.zoomState.programNavigateRequest {
             let gw = Int(visualParams.gridWidth)
@@ -159,7 +171,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         let shouldComputeStats = (frameCount == 0 || frameCount % 120 == 0) && !statsInFlight
         if shouldComputeStats {
             statsInFlight = true
-            if let statsCB = engine.commandQueue.makeCommandBuffer() {
+            if let statsCB = engine.statsQueue.makeCommandBuffer() {
                 engine.dispatchStats(commandBuffer: statsCB)
                 statsCB.addCompletedHandler { [weak self] _ in
                     guard let self else { return }
@@ -220,10 +232,14 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
 
-        commandBuffer.addCompletedHandler { [weak self] _ in
-            guard let self else { return }
-            self.engine.updateActivityMetric()
+        // Update activity metric every 60 frames (~1/sec) — cheap but avoids
+        // triggering @Observable on every frame from completion handler threads
+        if frameCount % 60 == 0 {
+            commandBuffer.addCompletedHandler { [weak self] _ in
+                self?.engine.updateActivityMetric()
+            }
         }
+
         commandBuffer.commit()
         frameCount += 1
     }

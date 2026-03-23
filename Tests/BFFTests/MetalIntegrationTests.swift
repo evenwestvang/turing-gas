@@ -59,13 +59,15 @@ struct MetalIntegrationTests {
             beforeHashes[i] = Array(UnsafeBufferPointer(start: ptr + i * tapeLength, count: tapeLength))
         }
 
-        // Run one GPU step
-        let cb = engine.commandQueue.makeCommandBuffer()!
-        engine.step(commandBuffer: cb)
-        cb.commit()
-        cb.waitUntilCompleted()
+        // Run 30 GPU steps so the throttled generation counter updates
+        for _ in 0..<30 {
+            let cb = engine.commandQueue.makeCommandBuffer()!
+            engine.step(commandBuffer: cb)
+            cb.commit()
+            cb.waitUntilCompleted()
+        }
 
-        #expect(engine.generation == 1)
+        #expect(engine.generation == 30)
 
         // Check that some sampled tapes changed
         var changed = 0
@@ -168,6 +170,14 @@ struct MetalIntegrationTests {
         cb.commit()
         cb.waitUntilCompleted()
 
+        // Run 29 more steps so generation counter updates (throttled to every 30)
+        for _ in 0..<29 {
+            let cb2 = engine.commandQueue.makeCommandBuffer()!
+            engine.step(commandBuffer: cb2)
+            cb2.commit()
+            cb2.waitUntilCompleted()
+        }
+
         // Now do what the completedHandler does: update entropy tracker and copy L1
         let ptr = engine.soupBuffer.contents().bindMemory(
             to: UInt8.self,
@@ -185,7 +195,7 @@ struct MetalIntegrationTests {
         let l1Data = Array(UnsafeBufferPointer(start: l1Ptr, count: l1Count))
 
         // Verify all pieces populated
-        #expect(engine.generation == 1)
+        #expect(engine.generation == 30)
         #expect(engine.entropyTracker.globalEntropy > 0)
         #expect(engine.entropyTracker.topPrograms.count > 0)
         #expect(!engine.entropyTracker.instructionFrequencies.isEmpty)
@@ -220,8 +230,8 @@ struct MetalIntegrationTests {
     func multipleFrames() throws {
         let engine = try SoupEngine()
 
-        // Run 10 frames
-        for f in 0..<10 {
+        // Run 30 frames (generation updates every 30 steps)
+        for f in 0..<30 {
             let cb = engine.commandQueue.makeCommandBuffer()!
             if f == 0 {
                 engine.dispatchStats(commandBuffer: cb)
@@ -231,7 +241,7 @@ struct MetalIntegrationTests {
             cb.waitUntilCompleted()
         }
 
-        #expect(engine.generation == 10)
+        #expect(engine.generation == 30)
 
         // Run stats after 10 frames
         let cb = engine.commandQueue.makeCommandBuffer()!
