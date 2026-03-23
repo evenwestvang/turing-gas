@@ -6,9 +6,13 @@ struct SoupConfigTests {
 
     @Test("Max population calculation")
     func maxPopulation() {
-        // 1 GB available, 80% usable, 64 bytes per tape
-        let pop = SoupConfig.maxPopulation(bytes: 1_000_000_000, tapeLength: 64)
-        #expect(pop == 12_500_000) // 800MB / 64
+        // Small input: uses full amount (under 1GB cap)
+        let pop = SoupConfig.maxPopulation(bytes: 500_000_000, tapeLength: 64)
+        #expect(pop == 500_000_000 / 64)
+
+        // Large input: capped at maxSoupBytes
+        let popLarge = SoupConfig.maxPopulation(bytes: 100_000_000_000, tapeLength: 64)
+        #expect(popLarge == SoupConfig.maxSoupBytes / 64)
     }
 
     @Test("Auto-tune interactions respects bandwidth budget")
