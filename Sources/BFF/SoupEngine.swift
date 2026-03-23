@@ -40,12 +40,11 @@ public final class SoupEngine {
         }
         self.computePipeline = try device.makeComputePipelineState(function: function)
 
-        // Configure population — cap at 1M for initial development
+        // Configure population to auto-size based on available memory
         // Use ProcessInfo.physicalMemory as a proxy on macOS (os_proc_available_memory is iOS-only)
         let availableMemory = ProcessInfo.processInfo.physicalMemory
         let tapeLength = SoupConfig.tapeDefault
-        var population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
-        population = min(population, 1_000_000) // Will be removed in Task 12
+        let population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
 
         let soupSize = population * tapeLength
         guard let soupBuf = device.makeBuffer(length: soupSize, options: .storageModeShared) else {
