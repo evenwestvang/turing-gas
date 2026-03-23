@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import MetalKit
+import CoreGraphics
 
 @Observable
 public final class SoupEngine {
@@ -20,8 +21,12 @@ public final class SoupEngine {
     let l1BlockSize: Int  // programs per L1 block
     let l2BlockSize: Int  // programs per L2 block
 
-    // L1 summary data for SwiftUI mini-map (copied from GPU buffer periodically)
-    public var l1SummaryData: [Float] = []
+    // Mini-map image built from L1 data (replaces raw array for performance)
+    public var miniMapImage: CGImage? = nil
+
+    // Entropy range from L1 summary for auto-scaled heatmap coloring
+    public var entropyMin: Float = 0.0
+    public var entropyMax: Float = 8.0
 
     public let config: SoupConfig
     public private(set) var generation: UInt64 = 0

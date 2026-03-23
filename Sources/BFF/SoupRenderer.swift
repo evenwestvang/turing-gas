@@ -37,7 +37,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             viewScale: Float(gridWidth),
             zoomLevel: 0.0,
             l1GridWidth: 256,
-            l2GridWidth: 1024
+            l2GridWidth: 1024,
+            entropyMin: 0.0,
+            entropyMax: 8.0
         )
 
         super.init()
@@ -111,6 +113,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
+    /// Number of BFF simulation steps per draw call.
+    /// At 60fps with 2 steps/frame, we get 120 gens/sec (~8.3ms/gen).
+    private let stepsPerFrame = 2
+
     func draw(in view: MTKView) {
         // Handle program navigate requests (from sidebar entropy ranking)
         if let programIndex = engine.zoomState.programNavigateRequest {
@@ -147,21 +153,25 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             return
         }
 
-        // Decide if we should compute stats this frame
-        let shouldComputeStats = frameCount == 0 || frameCount % 60 == 0
+        // Compute stats every 120 frames (~2 sec at 60fps) to minimize stutter
+        let shouldComputeStats = frameCount == 0 || frameCount % 120 == 0
 
-        // Stats pass BEFORE step so we see the current state (including initial random soup)
+        // Stats pass BEFORE steps so we see the current state (including initial random soup)
         if shouldComputeStats {
             engine.dispatchStats(commandBuffer: commandBuffer)
         }
 
-        // Compute pass — BFF simulation step
-        engine.step(commandBuffer: commandBuffer)
+        // Run multiple BFF simulation steps per frame for faster generation rate
+        for _ in 0..<stepsPerFrame {
+            engine.step(commandBuffer: commandBuffer)
+        }
 
-        // Update visual params with current zoom/pan
+        // Update visual params with current zoom/pan and entropy range
         visualParams.viewOffset = panOffset
         visualParams.viewScale = computeViewScale()
         visualParams.zoomLevel = zoomLevel
+        visualParams.entropyMin = engine.entropyMin
+        visualParams.entropyMax = engine.entropyMax
 
         // Render pass
         guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
@@ -185,28 +195,81 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         commandBuffer.addCompletedHandler { [weak self] _ in
             guard let self else { return }
             if computeStats {
-                let ptr = self.engine.soupBuffer.contents().bindMemory(
-                    to: UInt8.self,
-                    capacity: self.engine.config.population * self.engine.config.tapeLength
-                )
-                self.engine.entropyTracker.update(
-                    soupPointer: ptr,
-                    population: self.engine.config.population,
-                    tapeLength: self.engine.config.tapeLength,
-                    generation: self.engine.generation
-                )
-
-                // Copy L1 summary for SwiftUI mini-map
+                // Compute entropy min/max from L1 buffer (fast — just scan 65K floats)
                 let l1Count = 256 * 256
                 let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
-                let l1Data = Array(UnsafeBufferPointer(start: l1Ptr, count: l1Count))
-                DispatchQueue.main.async {
-                    self.engine.l1SummaryData = l1Data
+                var eMin: Float = 8.0
+                var eMax: Float = 0.0
+                for i in 0..<l1Count {
+                    let v = l1Ptr[i]
+                    if v > 0 {  // skip unused blocks
+                        if v < eMin { eMin = v }
+                        if v > eMax { eMax = v }
+                    }
+                }
+                self.engine.entropyMin = eMin
+                self.engine.entropyMax = eMax
+
+                // CPU-side entropy tracking on background queue to avoid blocking
+                let pop = self.engine.config.population
+                let tape = self.engine.config.tapeLength
+                let gen = self.engine.generation
+                let ptr = self.engine.soupBuffer.contents().bindMemory(to: UInt8.self, capacity: pop * tape)
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    guard let self else { return }
+                    self.engine.entropyTracker.update(
+                        soupPointer: ptr,
+                        population: pop,
+                        tapeLength: tape,
+                        generation: gen
+                    )
+
+                    // Build mini-map CGImage from L1 data (much faster than Canvas with 65K fills)
+                    let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count, eMin: eMin, eMax: eMax)
+                    DispatchQueue.main.async {
+                        self.engine.miniMapImage = image
+                    }
                 }
             }
         }
         commandBuffer.commit()
         frameCount += 1
+    }
+
+    /// Build a 256×256 CGImage from L1 entropy data — much faster than SwiftUI Canvas fills.
+    private func buildMiniMapImage(l1Ptr: UnsafePointer<Float>, count: Int, eMin: Float, eMax: Float) -> CGImage? {
+        let size = 256
+        let range = eMax - eMin
+        var pixels = [UInt8](repeating: 0, count: size * size * 4) // RGBA
+        for i in 0..<min(count, size * size) {
+            let v = l1Ptr[i]
+            let e: Float
+            if range > 0.01 {
+                e = max(0, min(1, (v - eMin) / range))
+            } else {
+                e = max(0, min(1, v / 8.0))
+            }
+            let r = UInt8((1.0 - e) * 255)
+            let gf: Float = 0.15 * (1.0 - abs(e - 0.5) * 2.0)
+            let g = UInt8(gf * 255)
+            let b = UInt8(e * 255)
+            pixels[i * 4] = r
+            pixels[i * 4 + 1] = g
+            pixels[i * 4 + 2] = b
+            pixels[i * 4 + 3] = 255
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: size, height: size,
+            bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent
+        )
     }
 }
 
@@ -220,4 +283,6 @@ struct VisualParams {
     var zoomLevel: Float
     var l1GridWidth: UInt32
     var l2GridWidth: UInt32
+    var entropyMin: Float
+    var entropyMax: Float
 }

@@ -25,12 +25,22 @@ struct VisualParams {
     float zoomLevel;
     uint l1GridWidth;
     uint l2GridWidth;
+    float entropyMin;
+    float entropyMax;
 };
 
-// Map entropy value to a color: low entropy (ordered) -> red, high entropy (random) -> blue
-static float4 entropyToColor(float entropy) {
-    // Shannon entropy is [0, 8] for byte data; normalize to [0, 1]
-    float e = clamp(entropy / 8.0f, 0.0f, 1.0f);
+// Map entropy value to a color, auto-scaled to the visible range.
+// Low entropy (ordered) -> red, high entropy (random) -> blue
+static float4 entropyToColor(float entropy, float eMin, float eMax) {
+    // Auto-scale to visible range so small differences are visible
+    float range = eMax - eMin;
+    float e;
+    if (range > 0.01f) {
+        e = clamp((entropy - eMin) / range, 0.0f, 1.0f);
+    } else {
+        // Fallback to absolute scale when range is negligible
+        e = clamp(entropy / 8.0f, 0.0f, 1.0f);
+    }
     // Low entropy = red (interesting structure), high entropy = blue (random noise)
     float r = (1.0f - e);
     float g = 0.15f * (1.0f - abs(e - 0.5f) * 2.0f);
@@ -73,7 +83,7 @@ fragment float4 soup_fragment(
         }
 
         float entropy = l1Summary[idx];
-        return entropyToColor(entropy);
+        return entropyToColor(entropy, params.entropyMin, params.entropyMax);
     }
     else if (params.zoomLevel < 2.5f) {
         // L2 summary level: 1024x1024 grid
@@ -94,7 +104,7 @@ fragment float4 soup_fragment(
         }
 
         float entropy = l2Summary[idx];
-        return entropyToColor(entropy);
+        return entropyToColor(entropy, params.entropyMin, params.entropyMax);
     }
     else {
         // Raw soup level: read first 3 bytes of each program as RGB

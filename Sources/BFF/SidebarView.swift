@@ -11,7 +11,7 @@ public struct SidebarView: View {
         VStack(spacing: 2) {
             sidebarPanel("MAP") {
                 MiniMapView(
-                    l1SummaryData: engine.l1SummaryData,
+                    image: engine.miniMapImage,
                     zoomState: engine.zoomState
                 )
                 .aspectRatio(1, contentMode: .fit)
@@ -100,13 +100,11 @@ public struct SidebarView: View {
 }
 
 public struct MiniMapView: View {
-    let l1SummaryData: [Float]
+    let image: CGImage?
     let zoomState: ZoomState
 
-    private let gridSize = 256
-
-    public init(l1SummaryData: [Float], zoomState: ZoomState) {
-        self.l1SummaryData = l1SummaryData
+    public init(image: CGImage?, zoomState: ZoomState) {
+        self.image = image
         self.zoomState = zoomState
     }
 
@@ -114,29 +112,10 @@ public struct MiniMapView: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
-                if l1SummaryData.count == gridSize * gridSize {
-                    Canvas { context, canvasSize in
-                        let cellW = canvasSize.width / CGFloat(gridSize)
-                        let cellH = canvasSize.height / CGFloat(gridSize)
-                        for y in 0..<gridSize {
-                            for x in 0..<gridSize {
-                                let idx = y * gridSize + x
-                                let entropy = l1SummaryData[idx]
-                                let t = Double(min(max(entropy / 8.0, 0), 1))
-                                let r = 1.0 - t
-                                let g = 0.15 * (1.0 - abs(t - 0.5) * 2.0)
-                                let b = t
-                                let color = Color(red: r, green: g, blue: b)
-                                let rect = CGRect(
-                                    x: CGFloat(x) * cellW,
-                                    y: CGFloat(y) * cellH,
-                                    width: cellW + 0.5,
-                                    height: cellH + 0.5
-                                )
-                                context.fill(Path(rect), with: .color(color))
-                            }
-                        }
-                    }
+                if let image {
+                    Image(decorative: image, scale: 1.0)
+                        .resizable()
+                        .interpolation(.none)
                 } else {
                     Rectangle()
                         .fill(Color(white: 0.05))
