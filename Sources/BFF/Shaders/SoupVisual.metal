@@ -29,8 +29,8 @@ struct VisualParams {
 
 // Map entropy value to a color: low entropy (ordered) -> red, high entropy (random) -> blue
 static float4 entropyToColor(float entropy) {
-    // Clamp to [0, 1]
-    float e = clamp(entropy, 0.0f, 1.0f);
+    // Shannon entropy is [0, 8] for byte data; normalize to [0, 1]
+    float e = clamp(entropy / 8.0f, 0.0f, 1.0f);
     // Low entropy = red (interesting structure), high entropy = blue (random noise)
     float r = (1.0f - e);
     float g = 0.15f * (1.0f - abs(e - 0.5f) * 2.0f);
