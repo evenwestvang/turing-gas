@@ -74,11 +74,10 @@ struct MetalIntegrationTests {
         #expect(changed > 0, "No tapes changed after GPU step (\(beforeHashes.count) samples)")
     }
 
-    @Test("CPU L1 stats produce valid entropy values")
-    func cpuL1StatsProduceValidEntropy() throws {
+    @Test("CPU L1 stats produce valid compression ratios")
+    func cpuL1StatsProduceValidRatios() throws {
         let engine = try SoupEngine()
 
-        // Populate L1 from CPU sampling
         engine.populateL1FromCPU()
 
         let l1Count = 256 * 256
@@ -87,20 +86,23 @@ struct MetalIntegrationTests {
         var nonZero = 0
         var sum: Float = 0
         var maxVal: Float = -.infinity
+        var minVal: Float = .infinity
         for i in 0..<l1Count {
             let v = l1Ptr[i]
             if v > 0 {
                 nonZero += 1
                 sum += v
                 maxVal = max(maxVal, v)
+                minVal = min(minVal, v)
             }
         }
 
         #expect(nonZero > 0, "L1 summary is all zeros")
         let avg = sum / Float(nonZero)
-        #expect(avg > 3.0, "L1 average entropy too low: \(avg)")
-        #expect(avg < 8.1, "L1 average entropy too high: \(avg)")
-        #expect(maxVal <= 8.0, "L1 max entropy exceeds theoretical max: \(maxVal)")
+        // Random data: LZ4 compression ratio ~0.95-1.05 (near incompressible)
+        #expect(avg > 0.5, "L1 avg compression ratio too low for random data: \(avg)")
+        #expect(avg <= 1.5, "L1 avg compression ratio too high: \(avg)")
+        #expect(minVal >= 0.0, "L1 has negative compression ratio: \(minVal)")
     }
 
     @Test("EntropyTracker updates from soup pointer")

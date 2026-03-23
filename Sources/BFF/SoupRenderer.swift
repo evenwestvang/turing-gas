@@ -209,9 +209,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         let size = 256
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         for i in 0..<min(count, size * size) {
-            let v = l1Ptr[i]
-            let t = max(Float(0), min(Float(1), v / 8.0))
-            let s: Float = 1.0 - t
+            let ratio = l1Ptr[i]  // compression ratio [0, 1]
+            let t = max(Float(0), min(Float(1), ratio))
+            let s: Float = 1.0 - t  // bright for low ratio (self-similar)
             let r = UInt8((s * s * 0.6 + s * 0.4) * 255)
             let g = UInt8((s * s * s * 0.5 + s * s * 0.3) * 255)
             let b = UInt8((s * s * s * s * 0.3) * 255)

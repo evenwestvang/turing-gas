@@ -27,15 +27,24 @@ struct VisualParams {
     float screenWidth;
 };
 
-// Fixed-scale entropy to color. Absolute [0, 8] range.
-// Low entropy (ordered) → bright warm, high entropy (random) → dark
-static float4 entropyToColor(float entropy) {
-    float t = clamp(entropy / 8.0f, 0.0f, 1.0f);
-    float s = 1.0f - t;
+// Warm palette: low t = bright (interesting), high t = dark (noise)
+static float4 warmColor(float t) {
+    float s = 1.0f - clamp(t, 0.0f, 1.0f);
     float r = s * s * 0.6f + s * 0.4f;
     float g = s * s * s * 0.5f + s * s * 0.3f;
     float b = s * s * s * s * 0.3f;
     return float4(r, g, b, 1.0f);
+}
+
+// Per-program Shannon entropy → color. Maps [0, 8] to warm palette.
+static float4 entropyToColor(float entropy) {
+    return warmColor(entropy / 8.0f);
+}
+
+// Block compression ratio → color. Maps [0, 1] to warm palette.
+// Low ratio = self-similar (bright), high ratio = random (dark).
+static float4 compressionToColor(float ratio) {
+    return warmColor(ratio);
 }
 
 // Compute Shannon entropy for a single program tape
@@ -132,11 +141,11 @@ fragment float4 soup_fragment(
         return entropyToColor(entropy);
     }
 
-    // --- L1 summary for overview ---
+    // --- L1 overview: block compression ratio ---
     float l1Scale = float(params.l1GridWidth) / float(params.gridWidth);
     uint l1x = min(uint(wx * l1Scale), params.l1GridWidth - 1);
     uint l1y = min(uint(wy * l1Scale), params.l1GridWidth - 1);
     uint idx = l1y * params.l1GridWidth + l1x;
-    float entropy = l1Summary[idx];
-    return entropyToColor(entropy);
+    float ratio = l1Summary[idx];
+    return compressionToColor(ratio);
 }

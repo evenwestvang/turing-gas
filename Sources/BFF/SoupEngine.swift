@@ -2,6 +2,7 @@ import Foundation
 import Metal
 import MetalKit
 import CoreGraphics
+import Compression
 
 @Observable
 public final class SoupEngine {
@@ -156,23 +157,24 @@ public final class SoupEngine {
         if activityHistory.count > 1000 { activityHistory.removeFirst() }
     }
 
-    /// Populate L1 summary buffer from CPU sampling.
-    /// Builds into a local array first, then copies to the Metal buffer atomically
-    /// so the shader never sees partially-written data.
+    /// Populate L1 summary buffer with block-level compression ratios.
+    /// For each cell, sample 16 programs, concatenate tapes (1KB), compress with LZ4.
+    /// Low ratio = self-similar (replicators), high ratio = diverse (random noise).
+    /// Builds into local array then copies atomically to avoid shader tearing.
     public func populateL1FromCPU() {
         let population = config.population
         let tapeLength = config.tapeLength
         let ptr = soupBuffer.contents().bindMemory(to: UInt8.self, capacity: population * tapeLength)
         let gw = gridWidth
         let gh = (population + gw - 1) / gw
-        let samplesPerCell = 4
+        let samplesPerCell = 16
+        let blockSize = samplesPerCell * tapeLength  // 1024 bytes
         let l1Count = 256 * 256
 
-        // Build into local array, then memcpy to buffer (avoids shader seeing partial writes)
-        var l1Data = [Float](repeating: 0, count: l1Count)
-
-        // Reusable frequency buffer (avoids 260K heap allocations)
-        var counts = [UInt16](repeating: 0, count: 256)
+        var l1Data = [Float](repeating: 1.0, count: l1Count)
+        var blockData = [UInt8](repeating: 0, count: blockSize)
+        let compBufSize = blockSize + blockSize / 10 + 64
+        var compressedData = [UInt8](repeating: 0, count: compBufSize)
 
         for cy in 0..<256 {
             let progY0 = cy * gh / 256
@@ -184,34 +186,35 @@ public final class SoupEngine {
                 let progX1 = min((cx + 1) * gw / 256, gw)
                 let cellW = max(1, progX1 - progX0)
 
-                var totalEntropy: Float = 0
-                var sampleCount = 0
+                var offset = 0
                 for _ in 0..<samplesPerCell {
                     let px = progX0 + Int.random(in: 0..<cellW)
                     let py = progY0 + Int.random(in: 0..<cellH)
                     let idx = py * gw + px
                     guard idx < population else { continue }
 
-                    // Compute Shannon entropy using reusable counts buffer
                     let base = idx * tapeLength
-                    for i in 0..<256 { counts[i] = 0 }
-                    for b in 0..<tapeLength {
-                        counts[Int(ptr[base + b])] &+= 1
+                    blockData.withUnsafeMutableBufferPointer { buf in
+                        memcpy(buf.baseAddress! + offset, ptr + base, tapeLength)
                     }
-                    var entropy: Float = 0
-                    let ftotal = Float(tapeLength)
-                    for c in counts where c > 0 {
-                        let p = Float(c) / ftotal
-                        entropy -= p * log2(p)
-                    }
-                    totalEntropy += entropy
-                    sampleCount += 1
+                    offset += tapeLength
                 }
-                l1Data[cy * 256 + cx] = sampleCount > 0 ? totalEntropy / Float(sampleCount) : 0
+
+                guard offset > 0 else { continue }
+
+                let compressedSize = compression_encode_buffer(
+                    &compressedData, compBufSize,
+                    &blockData, offset,
+                    nil,
+                    COMPRESSION_LZ4
+                )
+
+                if compressedSize > 0 {
+                    l1Data[cy * 256 + cx] = Float(compressedSize) / Float(offset)
+                }
             }
         }
 
-        // Atomic copy to Metal buffer
         let l1Ptr = l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
         _ = l1Data.withUnsafeBufferPointer { src in
             memcpy(l1Ptr, src.baseAddress!, l1Count * MemoryLayout<Float>.stride)
