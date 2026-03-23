@@ -4,11 +4,15 @@ public struct StatsBarView: View {
     let generation: UInt64
     let population: Int
     let entropy: Double
+    let activity: Double
+    let maxSteps: Int
 
-    public init(generation: UInt64, population: Int, entropy: Double) {
+    public init(generation: UInt64, population: Int, entropy: Double, activity: Double, maxSteps: Int) {
         self.generation = generation
         self.population = population
         self.entropy = entropy
+        self.activity = activity
+        self.maxSteps = maxSteps
     }
 
     public var body: some View {
@@ -23,6 +27,8 @@ public struct StatsBarView: View {
             statItem("GEN", "\(generation)")
             statItem("POP", formatLargeNumber(population))
             statItem("ENTROPY", String(format: "%.3f", entropy), color: entropy < 6.0 ? .green : .white)
+            let actPct = maxSteps > 0 ? activity / Double(maxSteps) * 100.0 : 0
+            statItem("ACTIVITY", String(format: "%.1f%%", actPct), color: actPct > 10.0 ? .green : .white)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

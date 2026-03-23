@@ -12,6 +12,7 @@ public final class SoupEngine {
     public let soupBuffer: MTLBuffer
     public let seedBuffer: MTLBuffer
     public let paramsBuffer: MTLBuffer
+    public let activityBuffer: MTLBuffer  // per-interaction BFF instruction counts
 
     // Summary buffers for hierarchical visualization
     public let l1SummaryBuffer: MTLBuffer  // 256*256 = 65536 floats
@@ -29,6 +30,10 @@ public final class SoupEngine {
     public let entropyTracker = EntropyTracker()
     public let zoomState = ZoomState()
     public var selectedProgramIndex: Int? = nil
+
+    /// Average BFF instructions executed per interaction (out of maxSteps).
+    /// For random noise: ~10/256 ≈ 3.9%. Self-replicators push this much higher.
+    public var computationalActivity: Double = 0.0
 
 
     public init() throws {
@@ -59,7 +64,6 @@ public final class SoupEngine {
         self.l2Pipeline = try device.makeComputePipelineState(function: l2Func)
 
         // Configure population to auto-size based on available memory
-        // Use ProcessInfo.physicalMemory as a proxy on macOS (os_proc_available_memory is iOS-only)
         let availableMemory = ProcessInfo.processInfo.physicalMemory
         let tapeLength = SoupConfig.tapeDefault
         let population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
@@ -81,6 +85,13 @@ public final class SoupEngine {
         }
         self.seedBuffer = seedBuf
         arc4random_buf(seedBuf.contents(), seedSize)
+
+        // Activity counts buffer (one uint32 per interaction)
+        let activitySize = interactions * MemoryLayout<UInt32>.stride
+        guard let actBuf = device.makeBuffer(length: activitySize, options: .storageModeShared) else {
+            throw SoupError.bufferAllocationFailed(activitySize)
+        }
+        self.activityBuffer = actBuf
 
         // Params buffer
         var params = SoupParamsMetal(
@@ -121,6 +132,7 @@ public final class SoupEngine {
         encoder.setBuffer(soupBuffer, offset: 0, index: 0)
         encoder.setBuffer(seedBuffer, offset: 0, index: 1)
         encoder.setBuffer(paramsBuffer, offset: 0, index: 2)
+        encoder.setBuffer(activityBuffer, offset: 0, index: 3)
 
         let threadgroupSize = MTLSize(width: 64, height: 1, depth: 1)
         let gridSize = MTLSize(width: config.interactionsPerFrame, height: 1, depth: 1)
@@ -128,6 +140,23 @@ public final class SoupEngine {
         encoder.endEncoding()
 
         generation += 1
+    }
+
+    /// Read activity counts and compute average. Call from completion handler.
+    public func updateActivityMetric() {
+        let interactions = config.interactionsPerFrame
+        let ptr = activityBuffer.contents().bindMemory(to: UInt32.self, capacity: interactions)
+        // Sample 10K interactions for speed
+        let sampleCount = min(10_000, interactions)
+        let stride = max(1, interactions / sampleCount)
+        var total: UInt64 = 0
+        var count = 0
+        for i in Swift.stride(from: 0, to: interactions, by: stride) {
+            total += UInt64(ptr[i])
+            count += 1
+        }
+        let avg = count > 0 ? Double(total) / Double(count) : 0
+        computationalActivity = avg
     }
 
     public func dispatchStats(commandBuffer: MTLCommandBuffer) {
@@ -208,12 +237,10 @@ public final class ZoomState {
         let zoomPct = Int(zoomLevel / 4.0 * 100)
         let x = Int(panOffset.x)
         let y = Int(panOffset.y)
-        if zoomLevel < 1.0 {
-            return "L1 Overview (\(zoomPct)% zoom)"
-        } else if zoomLevel < 2.5 {
-            return "L2 Detail  pos (\(x), \(y))  (\(zoomPct)% zoom)"
+        if zoomLevel < 0.5 {
+            return "Overview  (\(zoomPct)% zoom)"
         } else {
-            return "Program View  pos (\(x), \(y))  (\(zoomPct)% zoom)"
+            return "pos (\(x), \(y))  (\(zoomPct)% zoom)"
         }
     }
 }

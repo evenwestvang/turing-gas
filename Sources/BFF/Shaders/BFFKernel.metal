@@ -20,6 +20,7 @@ kernel void bff_step(
     device uchar* soup [[buffer(0)]],
     device uint2* seeds [[buffer(1)]],
     constant SoupParams& params [[buffer(2)]],
+    device uint* activityCounts [[buffer(3)]],
     uint id [[thread_position_in_grid]],
     uint tid [[thread_position_in_threadgroup]]
 ) {
@@ -47,19 +48,21 @@ kernel void bff_step(
     uint ip = 0;
     uint head0 = 0;
     uint head1 = tapeLength;
+    uint activeSteps = 0;
 
     for (uint step = 0; step < maxSteps; step++) {
         uchar cmd = workspace_pool[base + ip];
         switch (cmd) {
-            case 43: workspace_pool[base + head0]++; break;
-            case 45: workspace_pool[base + head0]--; break;
-            case 60: head0 = (head0 == 0) ? totalLen - 1 : head0 - 1; break;
-            case 62: head0 = (head0 + 1) % totalLen; break;
-            case 123: head1 = (head1 == 0) ? totalLen - 1 : head1 - 1; break;
-            case 125: head1 = (head1 + 1) % totalLen; break;
-            case 46: workspace_pool[base + head1] = workspace_pool[base + head0]; break;
-            case 44: workspace_pool[base + head0] = workspace_pool[base + head1]; break;
+            case 43: workspace_pool[base + head0]++; activeSteps++; break;
+            case 45: workspace_pool[base + head0]--; activeSteps++; break;
+            case 60: head0 = (head0 == 0) ? totalLen - 1 : head0 - 1; activeSteps++; break;
+            case 62: head0 = (head0 + 1) % totalLen; activeSteps++; break;
+            case 123: head1 = (head1 == 0) ? totalLen - 1 : head1 - 1; activeSteps++; break;
+            case 125: head1 = (head1 + 1) % totalLen; activeSteps++; break;
+            case 46: workspace_pool[base + head1] = workspace_pool[base + head0]; activeSteps++; break;
+            case 44: workspace_pool[base + head0] = workspace_pool[base + head1]; activeSteps++; break;
             case 91:
+                activeSteps++;
                 if (workspace_pool[base + head0] == 0) {
                     uint saved_ip = ip;
                     int depth = 1;
@@ -72,6 +75,7 @@ kernel void bff_step(
                 }
                 break;
             case 93:
+                activeSteps++;
                 if (workspace_pool[base + head0] != 0) {
                     uint saved_ip = ip;
                     int depth = 1;
@@ -94,4 +98,5 @@ kernel void bff_step(
     }
 
     seeds[id] = seed;
+    activityCounts[id] = activeSteps;
 }

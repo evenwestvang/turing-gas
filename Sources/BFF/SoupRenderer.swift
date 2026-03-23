@@ -7,6 +7,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     let renderPipeline: MTLRenderPipelineState
     private var visualParams: VisualParams
     private var frameCount: UInt64 = 0
+    private var statsInFlight = false  // prevent overlapping stats dispatches
 
     // Zoom/pan state
     var zoomLevel: Float = 0.0       // 0.0 = L1 overview, 4.0 = max zoom (single program)
@@ -152,12 +153,42 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             return
         }
 
-        // Compute stats every 120 frames (~2 sec at 60fps) to minimize stutter
-        let shouldComputeStats = frameCount == 0 || frameCount % 120 == 0
-
-        // Stats pass BEFORE steps so we see the current state (including initial random soup)
+        // Dispatch stats in a SEPARATE command buffer so it doesn't block rendering.
+        // L1+L2 stats scan the entire soup (~150ms at 160M pop); running them in the
+        // render command buffer causes visible stutters every 2 seconds.
+        let shouldComputeStats = (frameCount == 0 || frameCount % 120 == 0) && !statsInFlight
         if shouldComputeStats {
-            engine.dispatchStats(commandBuffer: commandBuffer)
+            statsInFlight = true
+            if let statsCB = engine.commandQueue.makeCommandBuffer() {
+                engine.dispatchStats(commandBuffer: statsCB)
+                statsCB.addCompletedHandler { [weak self] _ in
+                    guard let self else { return }
+                    self.statsInFlight = false
+
+                    let l1Count = 256 * 256
+                    let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
+
+                    let pop = self.engine.config.population
+                    let tape = self.engine.config.tapeLength
+                    let gen = self.engine.generation
+                    let ptr = self.engine.soupBuffer.contents().bindMemory(to: UInt8.self, capacity: pop * tape)
+                    DispatchQueue.global(qos: .utility).async { [weak self] in
+                        guard let self else { return }
+                        self.engine.entropyTracker.update(
+                            soupPointer: ptr,
+                            population: pop,
+                            tapeLength: tape,
+                            generation: gen
+                        )
+
+                        let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count)
+                        DispatchQueue.main.async {
+                            self.engine.miniMapImage = image
+                        }
+                    }
+                }
+                statsCB.commit()
+            }
         }
 
         // Run multiple BFF simulation steps per frame for faster generation rate
@@ -165,7 +196,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             engine.step(commandBuffer: commandBuffer)
         }
 
-        // Update visual params with current zoom/pan and entropy range
+        // Update visual params with current zoom/pan
         visualParams.viewOffset = panOffset
         visualParams.viewScale = computeViewScale()
         visualParams.zoomLevel = zoomLevel
@@ -189,34 +220,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
 
-        let computeStats = shouldComputeStats
         commandBuffer.addCompletedHandler { [weak self] _ in
             guard let self else { return }
-            if computeStats {
-                let l1Count = 256 * 256
-                let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
-
-                // CPU-side entropy tracking on background queue to avoid blocking
-                let pop = self.engine.config.population
-                let tape = self.engine.config.tapeLength
-                let gen = self.engine.generation
-                let ptr = self.engine.soupBuffer.contents().bindMemory(to: UInt8.self, capacity: pop * tape)
-                DispatchQueue.global(qos: .utility).async { [weak self] in
-                    guard let self else { return }
-                    self.engine.entropyTracker.update(
-                        soupPointer: ptr,
-                        population: pop,
-                        tapeLength: tape,
-                        generation: gen
-                    )
-
-                    // Build mini-map CGImage from L1 data
-                    let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count)
-                    DispatchQueue.main.async {
-                        self.engine.miniMapImage = image
-                    }
-                }
-            }
+            self.engine.updateActivityMetric()
         }
         commandBuffer.commit()
         frameCount += 1

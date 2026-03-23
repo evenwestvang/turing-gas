@@ -121,16 +121,16 @@ fragment float4 soup_fragment(
         uint byteRow = min(uint(fy * 8.0f), 7u);
         uint byteIdx = byteRow * 8 + byteCol;
 
-        // Thin grid lines between cells
+        // Border around each program (drawn first, outermost)
+        if (fx < 0.04f || fx > 0.96f || fy < 0.04f || fy > 0.96f) {
+            return float4(0.25f, 0.2f, 0.15f, 1.0f);  // warm dark border
+        }
+
+        // Thin grid lines between byte cells
         float gx = fract(fx * 8.0f);
         float gy = fract(fy * 8.0f);
         if (gx < 0.06f || gy < 0.06f) {
             return float4(0.08f, 0.08f, 0.08f, 1.0f);
-        }
-
-        // Thicker border around each program
-        if (fx < 0.02f || fx > 0.98f || fy < 0.02f || fy > 0.98f) {
-            return float4(0.15f, 0.15f, 0.15f, 1.0f);
         }
 
         uint offset = programIdx * params.tapeLength + byteIdx;
