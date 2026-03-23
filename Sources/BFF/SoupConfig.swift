@@ -1,16 +1,23 @@
 import Foundation
 
-struct SoupConfig {
-    var population: Int
-    var tapeLength: Int
-    var stepsPerInteraction: Int
-    var interactionsPerFrame: Int
+public struct SoupConfig {
+    public var population: Int
+    public var tapeLength: Int
+    public var stepsPerInteraction: Int
+    public var interactionsPerFrame: Int
 
-    static let tapeDefault = 64
-    static let stepsDefault = 8192
+    public static let tapeDefault = 64
+    public static let stepsDefault = 8192
+
+    public init(population: Int, tapeLength: Int, stepsPerInteraction: Int, interactionsPerFrame: Int) {
+        self.population = population
+        self.tapeLength = tapeLength
+        self.stepsPerInteraction = stepsPerInteraction
+        self.interactionsPerFrame = interactionsPerFrame
+    }
 
     /// Compute max population that fits in `availableBytes`.
-    static func maxPopulation(bytes: Int, tapeLength: Int = tapeDefault) -> Int {
+    public static func maxPopulation(bytes: Int, tapeLength: Int = tapeDefault) -> Int {
         // Reserve 20% for overhead, seed buffer, summary buffers, etc.
         let usable = Int(Double(bytes) * 0.8)
         return usable / tapeLength
@@ -19,7 +26,7 @@ struct SoupConfig {
     /// Auto-tune interactions per frame based on bandwidth budget.
     /// Budget: ~9 GB/frame at 60fps on M4 Max (546 GB/s).
     /// Each interaction: 256 bytes (read 128 + write 128).
-    static func autoTuneInteractions(population: Int, bandwidthBudget: Int = 9 * 1024 * 1024 * 1024) -> Int {
+    public static func autoTuneInteractions(population: Int, bandwidthBudget: Int = 9 * 1024 * 1024 * 1024) -> Int {
         let maxFromBandwidth = bandwidthBudget / 256
         let maxFromPopulation = population / 2
         return min(maxFromBandwidth, maxFromPopulation)

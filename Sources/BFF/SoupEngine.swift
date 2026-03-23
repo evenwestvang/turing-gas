@@ -3,21 +3,21 @@ import Metal
 import MetalKit
 
 @Observable
-final class SoupEngine {
-    let device: MTLDevice
-    let commandQueue: MTLCommandQueue
-    let computePipeline: MTLComputePipelineState
+public final class SoupEngine {
+    public let device: MTLDevice
+    public let commandQueue: MTLCommandQueue
+    public let computePipeline: MTLComputePipelineState
 
-    let soupBuffer: MTLBuffer
-    let seedBuffer: MTLBuffer
-    let paramsBuffer: MTLBuffer
+    public let soupBuffer: MTLBuffer
+    public let seedBuffer: MTLBuffer
+    public let paramsBuffer: MTLBuffer
 
-    let config: SoupConfig
-    private(set) var generation: UInt64 = 0
+    public let config: SoupConfig
+    public private(set) var generation: UInt64 = 0
 
     private let frameSemaphore = DispatchSemaphore(value: 3)
 
-    init() throws {
+    public init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw SoupError.noMetalDevice
         }
@@ -84,7 +84,7 @@ final class SoupEngine {
         )
     }
 
-    func step(commandBuffer: MTLCommandBuffer) {
+    public func step(commandBuffer: MTLCommandBuffer) {
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
         encoder.setComputePipelineState(computePipeline)
         encoder.setBuffer(soupBuffer, offset: 0, index: 0)
@@ -99,11 +99,11 @@ final class SoupEngine {
         generation += 1
     }
 
-    func waitForFrame() {
+    public func waitForFrame() {
         frameSemaphore.wait()
     }
 
-    func signalFrame() {
+    public func signalFrame() {
         frameSemaphore.signal()
     }
 }
@@ -116,14 +116,14 @@ struct SoupParamsMetal {
     var interactionsPerFrame: UInt32
 }
 
-enum SoupError: Error, LocalizedError {
+public enum SoupError: Error, LocalizedError {
     case noMetalDevice
     case noCommandQueue
     case noMetalLibrary
     case noKernelFunction(String)
     case bufferAllocationFailed(Int)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .noMetalDevice: return "No Metal device found"
         case .noCommandQueue: return "Failed to create command queue"
