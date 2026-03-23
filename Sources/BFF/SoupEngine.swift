@@ -156,38 +156,45 @@ public final class SoupEngine {
         if activityHistory.count > 1000 { activityHistory.removeFirst() }
     }
 
-    /// Populate L1 summary buffer from CPU sampling on current thread.
-    /// Samples a few programs per L1 cell to approximate block entropy.
-    /// Fast enough to run on a background thread without blocking GPU.
+    /// Populate L1 summary buffer from CPU sampling.
+    /// Builds into a local array first, then copies to the Metal buffer atomically
+    /// so the shader never sees partially-written data.
     public func populateL1FromCPU() {
         let population = config.population
         let tapeLength = config.tapeLength
         let ptr = soupBuffer.contents().bindMemory(to: UInt8.self, capacity: population * tapeLength)
-        let l1Ptr = l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: 256 * 256)
         let gw = gridWidth
+        let gh = (population + gw - 1) / gw
         let samplesPerCell = 4
+        let l1Count = 256 * 256
+
+        // Build into local array, then memcpy to buffer (avoids shader seeing partial writes)
+        var l1Data = [Float](repeating: 0, count: l1Count)
+
+        // Reusable frequency buffer (avoids 260K heap allocations)
+        var counts = [UInt16](repeating: 0, count: 256)
 
         for cy in 0..<256 {
+            let progY0 = cy * gh / 256
+            let progY1 = min((cy + 1) * gh / 256, gh)
+            let cellH = max(1, progY1 - progY0)
+
             for cx in 0..<256 {
-                // Map L1 cell to program grid region
                 let progX0 = cx * gw / 256
-                let progY0 = cy * gw / 256
                 let progX1 = min((cx + 1) * gw / 256, gw)
-                let progY1 = min((cy + 1) * gw / 256, gw)
                 let cellW = max(1, progX1 - progX0)
-                let cellH = max(1, progY1 - progY0)
 
                 var totalEntropy: Float = 0
-                var count = 0
+                var sampleCount = 0
                 for _ in 0..<samplesPerCell {
                     let px = progX0 + Int.random(in: 0..<cellW)
                     let py = progY0 + Int.random(in: 0..<cellH)
                     let idx = py * gw + px
                     guard idx < population else { continue }
 
-                    // Compute Shannon entropy for this program
+                    // Compute Shannon entropy using reusable counts buffer
                     let base = idx * tapeLength
-                    var counts = [UInt8](repeating: 0, count: 256)
+                    for i in 0..<256 { counts[i] = 0 }
                     for b in 0..<tapeLength {
                         counts[Int(ptr[base + b])] &+= 1
                     }
@@ -198,10 +205,16 @@ public final class SoupEngine {
                         entropy -= p * log2(p)
                     }
                     totalEntropy += entropy
-                    count += 1
+                    sampleCount += 1
                 }
-                l1Ptr[cy * 256 + cx] = count > 0 ? totalEntropy / Float(count) : 0
+                l1Data[cy * 256 + cx] = sampleCount > 0 ? totalEntropy / Float(sampleCount) : 0
             }
+        }
+
+        // Atomic copy to Metal buffer
+        let l1Ptr = l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
+        _ = l1Data.withUnsafeBufferPointer { src in
+            memcpy(l1Ptr, src.baseAddress!, l1Count * MemoryLayout<Float>.stride)
         }
     }
 

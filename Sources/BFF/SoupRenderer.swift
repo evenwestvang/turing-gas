@@ -42,6 +42,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         )
 
         super.init()
+
+        // Populate L1 before first frame so overview heatmap is ready immediately
+        engine.populateL1FromCPU()
+
         mtkView.delegate = self
         mtkView.device = engine.device
         mtkView.preferredFramesPerSecond = 60
