@@ -194,6 +194,7 @@ public final class ZoomState {
     public var zoomLevel: Float = 0.0
     public var panOffset: SIMD2<Float> = .zero
     public var gridWidth: UInt32 = 0
+    public var navigateRequest: SIMD2<Float>? = nil
 
     public var breadcrumbText: String {
         let zoomPct = Int(zoomLevel / 4.0 * 100)

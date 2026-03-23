@@ -1,26 +1,26 @@
 import SwiftUI
 
 public struct SidebarView: View {
-    let entropyTracker: EntropyTracker
-    let generation: UInt64
+    let engine: SoupEngine
 
-    public init(entropyTracker: EntropyTracker, generation: UInt64) {
-        self.entropyTracker = entropyTracker
-        self.generation = generation
+    public init(engine: SoupEngine) {
+        self.engine = engine
     }
 
     public var body: some View {
         VStack(spacing: 2) {
             sidebarPanel("MAP") {
-                Rectangle()
-                    .fill(Color(white: 0.05))
-                    .overlay(Text("Mini-map").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.3)))
+                MiniMapView(
+                    l1SummaryData: engine.l1SummaryData,
+                    zoomState: engine.zoomState
+                )
+                .aspectRatio(1, contentMode: .fit)
             }
             .frame(minHeight: 120)
 
             sidebarPanel("ENTROPY RANKING") {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(entropyTracker.topPrograms.prefix(10).enumerated()), id: \.offset) { _, entry in
+                    ForEach(Array(engine.entropyTracker.topPrograms.prefix(10).enumerated()), id: \.offset) { _, entry in
                         HStack(spacing: 4) {
                             Text("#\(entry.index)")
                                 .font(.system(size: 8, design: .monospaced))
@@ -29,7 +29,7 @@ public struct SidebarView: View {
                             Text(String(format: "%.1f", entry.entropy))
                                 .font(.system(size: 8, design: .monospaced))
                                 .foregroundStyle(entropyColor(entry.entropy))
-                            let age = generation - entry.generation
+                            let age = engine.generation - entry.generation
                             if age > 100 {
                                 Circle().fill(Color(white: 0.3)).frame(width: 4, height: 4)
                             }
@@ -39,12 +39,12 @@ public struct SidebarView: View {
             }
 
             sidebarPanel("ENTROPY / GEN") {
-                EntropyGraphView(history: entropyTracker.entropyHistory)
+                EntropyGraphView(history: engine.entropyTracker.entropyHistory)
             }
             .frame(minHeight: 60)
 
             sidebarPanel("BFF INSTR FREQ") {
-                InstructionFrequencyView(frequencies: entropyTracker.instructionFrequencies)
+                InstructionFrequencyView(frequencies: engine.entropyTracker.instructionFrequencies)
             }
             .frame(minHeight: 50)
 
@@ -55,12 +55,12 @@ public struct SidebarView: View {
                             Rectangle().fill(Color(white: 0.1))
                             Rectangle()
                                 .fill(Color.orange)
-                                .frame(width: geo.size.width * entropyTracker.compressionRatio)
+                                .frame(width: geo.size.width * engine.entropyTracker.compressionRatio)
                         }
                         .cornerRadius(2)
                     }
                     .frame(height: 6)
-                    Text(String(format: "%.2f", entropyTracker.compressionRatio))
+                    Text(String(format: "%.2f", engine.entropyTracker.compressionRatio))
                         .font(.system(size: 9, design: .monospaced))
                         .fontWeight(.bold)
                         .foregroundStyle(.orange)
@@ -87,6 +87,96 @@ public struct SidebarView: View {
     private func entropyColor(_ e: Double) -> Color {
         let t = min(max(e / 8.0, 0), 1)
         return Color(red: 1 - t, green: 0.1, blue: t)
+    }
+}
+
+public struct MiniMapView: View {
+    let l1SummaryData: [Float]
+    let zoomState: ZoomState
+
+    private let gridSize = 256
+
+    public init(l1SummaryData: [Float], zoomState: ZoomState) {
+        self.l1SummaryData = l1SummaryData
+        self.zoomState = zoomState
+    }
+
+    public var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                if l1SummaryData.count == gridSize * gridSize {
+                    Canvas { context, canvasSize in
+                        let cellW = canvasSize.width / CGFloat(gridSize)
+                        let cellH = canvasSize.height / CGFloat(gridSize)
+                        for y in 0..<gridSize {
+                            for x in 0..<gridSize {
+                                let idx = y * gridSize + x
+                                let entropy = l1SummaryData[idx]
+                                let t = Double(min(max(entropy / 8.0, 0), 1))
+                                let r = 1.0 - t
+                                let g = 0.15 * (1.0 - abs(t - 0.5) * 2.0)
+                                let b = t
+                                let color = Color(red: r, green: g, blue: b)
+                                let rect = CGRect(
+                                    x: CGFloat(x) * cellW,
+                                    y: CGFloat(y) * cellH,
+                                    width: cellW + 0.5,
+                                    height: cellH + 0.5
+                                )
+                                context.fill(Path(rect), with: .color(color))
+                            }
+                        }
+                    }
+                } else {
+                    Rectangle()
+                        .fill(Color(white: 0.05))
+                        .overlay(
+                            Text("Waiting for data...")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(Color(white: 0.3))
+                        )
+                }
+
+                // Viewport rectangle overlay
+                if zoomState.gridWidth > 0 {
+                    let gw = CGFloat(zoomState.gridWidth)
+                    let viewScale = computeViewScale()
+                    let normX = CGFloat(zoomState.panOffset.x) / gw
+                    let normY = CGFloat(zoomState.panOffset.y) / gw
+                    let normW = CGFloat(viewScale) / gw
+                    let normH = CGFloat(viewScale) / gw
+
+                    Rectangle()
+                        .stroke(Color.white, lineWidth: 1)
+                        .frame(
+                            width: max(normW * size.width, 2),
+                            height: max(normH * size.height, 2)
+                        )
+                        .position(
+                            x: (normX + normW * 0.5) * size.width,
+                            y: (normY + normH * 0.5) * size.height
+                        )
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        let clickX = Float(value.location.x / size.width)
+                        let clickY = Float(value.location.y / size.height)
+                        let gw = Float(zoomState.gridWidth)
+                        let targetX = clickX * gw
+                        let targetY = clickY * gw
+                        zoomState.navigateRequest = SIMD2<Float>(targetX, targetY)
+                    }
+            )
+        }
+    }
+
+    private func computeViewScale() -> CGFloat {
+        let gw = CGFloat(zoomState.gridWidth)
+        guard gw > 0 else { return 1 }
+        return gw * pow(1.0 / gw, CGFloat(zoomState.zoomLevel) / 4.0)
     }
 }
 

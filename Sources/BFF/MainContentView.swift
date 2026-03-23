@@ -32,10 +32,7 @@ public struct MainContentView: View {
                         .allowsHitTesting(false)
                 }
 
-                SidebarView(
-                    entropyTracker: engine.entropyTracker,
-                    generation: engine.generation
-                )
+                SidebarView(engine: engine)
             }
 
             TapeInspectorView(tapeData: nil, programIndex: nil)

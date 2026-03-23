@@ -114,6 +114,18 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        // Handle mini-map navigate requests
+        if let nav = engine.zoomState.navigateRequest {
+            let scale = computeViewScale()
+            panOffset.x = nav.x - scale * 0.5
+            panOffset.y = nav.y - scale * 0.5
+            clampPan()
+            updateZoomState()
+            DispatchQueue.main.async { [weak self] in
+                self?.engine.zoomState.navigateRequest = nil
+            }
+        }
+
         engine.waitForFrame()
 
         guard let drawable = view.currentDrawable,
