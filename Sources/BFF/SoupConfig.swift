@@ -16,8 +16,9 @@ public struct SoupConfig {
         self.interactionsPerFrame = interactionsPerFrame
     }
 
-    /// Max soup buffer size: 1 GB default. Keeps allocation safe and startup fast.
-    public static let maxSoupBytes = 1 * 1024 * 1024 * 1024  // 1 GB
+    /// Max soup buffer size: 10 GB. ~160M programs at 64 bytes/tape.
+    /// Safe on machines with 128GB+ unified memory.
+    public static let maxSoupBytes = 10 * 1024 * 1024 * 1024  // 10 GB
 
     /// Compute max population that fits in the soup budget.
     public static func maxPopulation(bytes: Int, tapeLength: Int = tapeDefault) -> Int {

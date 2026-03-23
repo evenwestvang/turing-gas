@@ -24,10 +24,6 @@ public final class SoupEngine {
     // Mini-map image built from L1 data (replaces raw array for performance)
     public var miniMapImage: CGImage? = nil
 
-    // Entropy range from L1 summary for auto-scaled heatmap coloring
-    public var entropyMin: Float = 0.0
-    public var entropyMax: Float = 8.0
-
     public let config: SoupConfig
     public private(set) var generation: UInt64 = 0
     public let entropyTracker = EntropyTracker()

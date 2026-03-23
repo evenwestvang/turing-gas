@@ -38,8 +38,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             zoomLevel: 0.0,
             l1GridWidth: 256,
             l2GridWidth: 1024,
-            entropyMin: 0.0,
-            entropyMax: 8.0
+            screenWidth: 1024
         )
 
         super.init()
@@ -170,8 +169,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         visualParams.viewOffset = panOffset
         visualParams.viewScale = computeViewScale()
         visualParams.zoomLevel = zoomLevel
-        visualParams.entropyMin = engine.entropyMin
-        visualParams.entropyMax = engine.entropyMax
+        visualParams.screenWidth = Float(view.drawableSize.width)
 
         // Render pass
         guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
@@ -195,20 +193,8 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         commandBuffer.addCompletedHandler { [weak self] _ in
             guard let self else { return }
             if computeStats {
-                // Compute entropy min/max from L1 buffer (fast — just scan 65K floats)
                 let l1Count = 256 * 256
                 let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
-                var eMin: Float = 8.0
-                var eMax: Float = 0.0
-                for i in 0..<l1Count {
-                    let v = l1Ptr[i]
-                    if v > 0 {  // skip unused blocks
-                        if v < eMin { eMin = v }
-                        if v > eMax { eMax = v }
-                    }
-                }
-                self.engine.entropyMin = eMin
-                self.engine.entropyMax = eMax
 
                 // CPU-side entropy tracking on background queue to avoid blocking
                 let pop = self.engine.config.population
@@ -224,8 +210,8 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                         generation: gen
                     )
 
-                    // Build mini-map CGImage from L1 data (much faster than Canvas with 65K fills)
-                    let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count, eMin: eMin, eMax: eMax)
+                    // Build mini-map CGImage from L1 data
+                    let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count)
                     DispatchQueue.main.async {
                         self.engine.miniMapImage = image
                     }
@@ -237,22 +223,17 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Build a 256×256 CGImage from L1 entropy data — much faster than SwiftUI Canvas fills.
-    private func buildMiniMapImage(l1Ptr: UnsafePointer<Float>, count: Int, eMin: Float, eMax: Float) -> CGImage? {
+    private func buildMiniMapImage(l1Ptr: UnsafePointer<Float>, count: Int) -> CGImage? {
         let size = 256
-        let range = eMax - eMin
         var pixels = [UInt8](repeating: 0, count: size * size * 4) // RGBA
         for i in 0..<min(count, size * size) {
             let v = l1Ptr[i]
-            let e: Float
-            if range > 0.01 {
-                e = max(0, min(1, (v - eMin) / range))
-            } else {
-                e = max(0, min(1, v / 8.0))
-            }
-            let r = UInt8((1.0 - e) * 255)
-            let gf: Float = 0.15 * (1.0 - abs(e - 0.5) * 2.0)
-            let g = UInt8(gf * 255)
-            let b = UInt8(e * 255)
+            let t = max(Float(0), min(Float(1), v / 8.0))  // fixed [0,8] scale
+            // Match shader: low entropy → bright warm, high entropy → dark
+            let s: Float = 1.0 - t
+            let r = UInt8((s * s * 0.6 + s * 0.4) * 255)
+            let g = UInt8((s * s * s * 0.5 + s * s * 0.3) * 255)
+            let b = UInt8((s * s * s * s * 0.3) * 255)
             pixels[i * 4] = r
             pixels[i * 4 + 1] = g
             pixels[i * 4 + 2] = b
@@ -283,6 +264,5 @@ struct VisualParams {
     var zoomLevel: Float
     var l1GridWidth: UInt32
     var l2GridWidth: UInt32
-    var entropyMin: Float
-    var entropyMax: Float
+    var screenWidth: Float
 }

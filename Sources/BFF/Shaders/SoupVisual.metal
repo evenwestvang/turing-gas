@@ -22,30 +22,64 @@ struct VisualParams {
     uint gridHeight;
     float2 viewOffset;
     float viewScale;
-    float zoomLevel;
+    float zoomLevel;      // kept for ZoomState sync but not used for level switching
     uint l1GridWidth;
     uint l2GridWidth;
-    float entropyMin;
-    float entropyMax;
+    float screenWidth;    // drawable width in pixels
 };
 
-// Map entropy value to a color, auto-scaled to the visible range.
-// Low entropy (ordered) -> red, high entropy (random) -> blue
-static float4 entropyToColor(float entropy, float eMin, float eMax) {
-    // Auto-scale to visible range so small differences are visible
-    float range = eMax - eMin;
-    float e;
-    if (range > 0.01f) {
-        e = clamp((entropy - eMin) / range, 0.0f, 1.0f);
-    } else {
-        // Fallback to absolute scale when range is negligible
-        e = clamp(entropy / 8.0f, 0.0f, 1.0f);
-    }
-    // Low entropy = red (interesting structure), high entropy = blue (random noise)
-    float r = (1.0f - e);
-    float g = 0.15f * (1.0f - abs(e - 0.5f) * 2.0f);
-    float b = e;
+// Fixed-scale entropy to color. Absolute [0, 8] range so real changes are visible.
+// Low entropy (ordered/interesting) → bright warm (white/amber)
+// High entropy (random/noise) → dark
+static float4 entropyToColor(float entropy) {
+    float t = clamp(entropy / 8.0f, 0.0f, 1.0f); // 0 = zero entropy, 1 = max random
+    // Invert: bright for low entropy, dark for high
+    float s = 1.0f - t;
+    // Warm palette: black → deep orange → amber → white
+    float r = s * s * 0.6f + s * 0.4f;
+    float g = s * s * s * 0.5f + s * s * 0.3f;
+    float b = s * s * s * s * 0.3f;
     return float4(r, g, b, 1.0f);
+}
+
+// Compute Shannon entropy for a single program tape (inline, for per-program zoom)
+static float programEntropy(device const uchar* soup, uint programIdx, uint tapeLength) {
+    // Count byte frequencies
+    thread uchar counts[256];
+    for (int i = 0; i < 256; i++) counts[i] = 0;
+
+    uint base = programIdx * tapeLength;
+    for (uint i = 0; i < tapeLength; i++) {
+        counts[soup[base + i]]++;
+    }
+
+    // Shannon entropy
+    float ftotal = float(tapeLength);
+    float entropy = 0.0f;
+    for (int i = 0; i < 256; i++) {
+        if (counts[i] > 0) {
+            float p = float(counts[i]) / ftotal;
+            entropy -= p * log2(p);
+        }
+    }
+    return entropy;
+}
+
+// Grayscale byte visualization. BFF instructions slightly brighter to stand out.
+static float4 byteToColor(uchar byte) {
+    float v = float(byte) / 255.0f;
+    // BFF instructions: + - < > { } . , [ ]
+    bool isBFF = (byte == 43 || byte == 45 || byte == 60 || byte == 62 ||
+                  byte == 123 || byte == 125 || byte == 46 || byte == 44 ||
+                  byte == 91 || byte == 93);
+    if (isBFF) {
+        // Slightly brighter with a warm tint
+        float brightness = v * 0.5f + 0.5f;
+        return float4(brightness, brightness * 0.9f, brightness * 0.8f, 1.0f);
+    }
+    // Non-instruction: plain grayscale, dimmed
+    float g = v * 0.35f + 0.02f;
+    return float4(g, g, g, 1.0f);
 }
 
 fragment float4 soup_fragment(
@@ -57,74 +91,90 @@ fragment float4 soup_fragment(
 ) {
     float2 uv = in.uv;
 
-    // Transform UV from screen space to world (grid) space using viewOffset and viewScale
+    // Transform UV to world (program grid) space
     float wx = params.viewOffset.x + uv.x * params.viewScale;
     float wy = params.viewOffset.y + uv.y * params.viewScale;
 
-    // Background color
     float4 bg = float4(0.04f, 0.04f, 0.04f, 1.0f);
 
-    if (params.zoomLevel < 1.0f) {
-        // L1 summary level: 256x256 grid
-        float l1Scale = float(params.l1GridWidth) / float(params.gridWidth);
-        float l1x = wx * l1Scale;
-        float l1y = wy * l1Scale;
-
-        int ix = int(l1x);
-        int iy = int(l1y);
-
-        if (ix < 0 || iy < 0 || uint(ix) >= params.l1GridWidth || uint(iy) >= params.l1GridWidth) {
-            return bg;
-        }
-
-        uint idx = uint(iy) * params.l1GridWidth + uint(ix);
-        if (idx >= params.l1GridWidth * params.l1GridWidth) {
-            return bg;
-        }
-
-        float entropy = l1Summary[idx];
-        return entropyToColor(entropy, params.entropyMin, params.entropyMax);
+    // Bounds check
+    if (wx < 0.0f || wy < 0.0f || wx >= float(params.gridWidth) || wy >= float(params.gridHeight)) {
+        return bg;
     }
-    else if (params.zoomLevel < 2.5f) {
-        // L2 summary level: 1024x1024 grid
-        float l2Scale = float(params.l2GridWidth) / float(params.gridWidth);
-        float l2x = wx * l2Scale;
-        float l2y = wy * l2Scale;
 
-        int ix = int(l2x);
-        int iy = int(l2y);
+    // How many screen pixels per program cell?
+    float pixelsPerProgram = params.screenWidth / params.viewScale;
 
-        if (ix < 0 || iy < 0 || uint(ix) >= params.l2GridWidth || uint(iy) >= params.l2GridWidth) {
-            return bg;
+    // --- Tape grid view: each program shown as 8×8 byte grid ---
+    if (pixelsPerProgram >= 8.0f) {
+        uint col = uint(wx);
+        uint row = uint(wy);
+        uint programIdx = row * params.gridWidth + col;
+        if (programIdx >= params.population) return bg;
+
+        // Position within the program cell [0, 1)
+        float fx = fract(wx);
+        float fy = fract(wy);
+
+        // Map to 8×8 grid (64 bytes)
+        uint byteCol = min(uint(fx * 8.0f), 7u);
+        uint byteRow = min(uint(fy * 8.0f), 7u);
+        uint byteIdx = byteRow * 8 + byteCol;
+
+        // Thin grid lines between cells
+        float gx = fract(fx * 8.0f);
+        float gy = fract(fy * 8.0f);
+        if (gx < 0.06f || gy < 0.06f) {
+            return float4(0.08f, 0.08f, 0.08f, 1.0f);
         }
 
-        uint idx = uint(iy) * params.l2GridWidth + uint(ix);
-        if (idx >= params.l2GridWidth * params.l2GridWidth) {
-            return bg;
+        // Thicker border around each program
+        if (fx < 0.02f || fx > 0.98f || fy < 0.02f || fy > 0.98f) {
+            return float4(0.15f, 0.15f, 0.15f, 1.0f);
         }
 
+        uint offset = programIdx * params.tapeLength + byteIdx;
+        return byteToColor(soup[offset]);
+    }
+
+    // --- Per-program entropy: compute inline ---
+    if (pixelsPerProgram >= 1.0f) {
+        uint col = uint(wx);
+        uint row = uint(wy);
+        uint programIdx = row * params.gridWidth + col;
+        if (programIdx >= params.population) return bg;
+
+        float entropy = programEntropy(soup, programIdx, params.tapeLength);
+        return entropyToColor(entropy);
+    }
+
+    // --- Summary buffer levels (seamless transition based on resolution) ---
+    // L2 covers gridWidth with l2GridWidth cells. Each L2 cell spans gridWidth/l2GridWidth programs.
+    // Use L2 when it provides at least 0.5 pixels per cell, otherwise fall back to L1.
+    float l2CellSize = float(params.gridWidth) / float(params.l2GridWidth);
+    float l2PixelsPerCell = pixelsPerProgram / l2CellSize; // actually: screenWidth / (viewScale / l2CellSize)
+
+    // Simpler: L2 cells per screen pixel
+    float l2Scale = float(params.l2GridWidth) / float(params.gridWidth);
+    float l2ScreenRes = l2Scale / (params.screenWidth / params.viewScale); // L2 cells per pixel
+    // Hmm, let me think about this more simply.
+    // pixelsPerL2Cell = pixelsPerProgram * (gridWidth / l2GridWidth)
+    float pixelsPerL2Cell = pixelsPerProgram * float(params.gridWidth) / float(params.l2GridWidth);
+
+    if (pixelsPerL2Cell >= 0.5f) {
+        // L2 resolution is adequate
+        uint l2x = min(uint(wx * l2Scale), params.l2GridWidth - 1);
+        uint l2y = min(uint(wy * l2Scale), params.l2GridWidth - 1);
+        uint idx = l2y * params.l2GridWidth + l2x;
         float entropy = l2Summary[idx];
-        return entropyToColor(entropy, params.entropyMin, params.entropyMax);
+        return entropyToColor(entropy);
     }
-    else {
-        // Raw soup level: read first 3 bytes of each program as RGB
-        int ix = int(wx);
-        int iy = int(wy);
 
-        if (ix < 0 || iy < 0 || uint(ix) >= params.gridWidth || uint(iy) >= params.gridHeight) {
-            return bg;
-        }
-
-        uint programIdx = uint(iy) * params.gridWidth + uint(ix);
-        if (programIdx >= params.population) {
-            return bg;
-        }
-
-        uint offset = programIdx * params.tapeLength;
-        uchar r = soup[offset];
-        uchar g = soup[offset + 1];
-        uchar b = soup[offset + 2];
-
-        return float4(float(r) / 255.0f, float(g) / 255.0f, float(b) / 255.0f, 1.0f);
-    }
+    // L1 for most zoomed out
+    float l1Scale = float(params.l1GridWidth) / float(params.gridWidth);
+    uint l1x = min(uint(wx * l1Scale), params.l1GridWidth - 1);
+    uint l1y = min(uint(wy * l1Scale), params.l1GridWidth - 1);
+    uint idx = l1y * params.l1GridWidth + l1x;
+    float entropy = l1Summary[idx];
+    return entropyToColor(entropy);
 }

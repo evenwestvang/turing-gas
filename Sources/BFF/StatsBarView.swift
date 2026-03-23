@@ -4,13 +4,11 @@ public struct StatsBarView: View {
     let generation: UInt64
     let population: Int
     let entropy: Double
-    let compressionRatio: Double
 
-    public init(generation: UInt64, population: Int, entropy: Double, compressionRatio: Double) {
+    public init(generation: UInt64, population: Int, entropy: Double) {
         self.generation = generation
         self.population = population
         self.entropy = entropy
-        self.compressionRatio = compressionRatio
     }
 
     public var body: some View {
@@ -24,8 +22,7 @@ public struct StatsBarView: View {
 
             statItem("GEN", "\(generation)")
             statItem("POP", formatLargeNumber(population))
-            statItem("ENTROPY", String(format: "%.2f", entropy), color: entropy < 6.0 ? .green : .white)
-            statItem("COMP", String(format: "%.2f", compressionRatio), color: compressionRatio < 0.8 ? .orange : .white)
+            statItem("ENTROPY", String(format: "%.3f", entropy), color: entropy < 6.0 ? .green : .white)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

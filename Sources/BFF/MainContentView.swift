@@ -12,8 +12,7 @@ public struct MainContentView: View {
             StatsBarView(
                 generation: engine.generation,
                 population: engine.config.population,
-                entropy: engine.entropyTracker.globalEntropy,
-                compressionRatio: engine.entropyTracker.compressionRatio
+                entropy: engine.entropyTracker.globalEntropy
             )
 
             HStack(spacing: 0) {

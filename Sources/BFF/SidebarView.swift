@@ -95,7 +95,8 @@ public struct SidebarView: View {
 
     private func entropyColor(_ e: Double) -> Color {
         let t = min(max(e / 8.0, 0), 1)
-        return Color(red: 1 - t, green: 0.1, blue: t)
+        let s = 1.0 - t  // bright for low entropy
+        return Color(red: s * s * 0.6 + s * 0.4, green: s * s * s * 0.5 + s * s * 0.3, blue: s * s * s * s * 0.3)
     }
 }
 
