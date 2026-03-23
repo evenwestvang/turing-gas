@@ -27,6 +27,7 @@ public final class SoupEngine {
     public private(set) var generation: UInt64 = 0
     public let entropyTracker = EntropyTracker()
     public let zoomState = ZoomState()
+    public var selectedProgramIndex: Int? = nil
 
     private let frameSemaphore = DispatchSemaphore(value: 3)
 
@@ -172,6 +173,13 @@ public final class SoupEngine {
         }
     }
 
+    public func readTapeData(programIndex: Int) -> [UInt8]? {
+        guard programIndex >= 0 && programIndex < config.population else { return nil }
+        let offset = programIndex * config.tapeLength
+        let ptr = soupBuffer.contents().bindMemory(to: UInt8.self, capacity: config.population * config.tapeLength)
+        return Array(UnsafeBufferPointer(start: ptr + offset, count: config.tapeLength))
+    }
+
     public func waitForFrame() {
         frameSemaphore.wait()
     }
@@ -195,6 +203,7 @@ public final class ZoomState {
     public var panOffset: SIMD2<Float> = .zero
     public var gridWidth: UInt32 = 0
     public var navigateRequest: SIMD2<Float>? = nil
+    public var programNavigateRequest: Int? = nil
 
     public var breadcrumbText: String {
         let zoomPct = Int(zoomLevel / 4.0 * 100)

@@ -114,6 +114,23 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        // Handle program navigate requests (from sidebar entropy ranking)
+        if let programIndex = engine.zoomState.programNavigateRequest {
+            let gw = Int(visualParams.gridWidth)
+            let col = programIndex % gw
+            let row = programIndex / gw
+            zoomLevel = 3.5
+            let scale = computeViewScale()
+            panOffset.x = Float(col) - scale * 0.5
+            panOffset.y = Float(row) - scale * 0.5
+            clampPan()
+            updateZoomState()
+            DispatchQueue.main.async { [weak self] in
+                self?.engine.zoomState.programNavigateRequest = nil
+                self?.engine.selectedProgramIndex = programIndex
+            }
+        }
+
         // Handle mini-map navigate requests
         if let nav = engine.zoomState.navigateRequest {
             let scale = computeViewScale()

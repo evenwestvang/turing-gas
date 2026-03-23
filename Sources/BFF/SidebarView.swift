@@ -21,10 +21,11 @@ public struct SidebarView: View {
             sidebarPanel("ENTROPY RANKING") {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(engine.entropyTracker.topPrograms.prefix(10).enumerated()), id: \.offset) { _, entry in
+                        let isSelected = engine.selectedProgramIndex == entry.index
                         HStack(spacing: 4) {
                             Text("#\(entry.index)")
                                 .font(.system(size: 8, design: .monospaced))
-                                .foregroundStyle(Color(white: 0.6))
+                                .foregroundStyle(isSelected ? Color.white : Color(white: 0.6))
                             Spacer()
                             Text(String(format: "%.1f", entry.entropy))
                                 .font(.system(size: 8, design: .monospaced))
@@ -33,6 +34,14 @@ public struct SidebarView: View {
                             if age > 100 {
                                 Circle().fill(Color(white: 0.3)).frame(width: 4, height: 4)
                             }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(isSelected ? Color.white.opacity(0.1) : Color.clear)
+                        .cornerRadius(2)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            engine.zoomState.programNavigateRequest = entry.index
                         }
                     }
                 }

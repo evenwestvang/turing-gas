@@ -35,7 +35,10 @@ public struct MainContentView: View {
                 SidebarView(engine: engine)
             }
 
-            TapeInspectorView(tapeData: nil, programIndex: nil)
+            TapeInspectorView(
+                tapeData: engine.selectedProgramIndex.flatMap { engine.readTapeData(programIndex: $0) },
+                programIndex: engine.selectedProgramIndex
+            )
         }
         .background(Color(red: 0.04, green: 0.04, blue: 0.04))
     }
