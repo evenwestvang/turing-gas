@@ -23,7 +23,6 @@ struct MetalIntegrationTests {
         let tapeLength = engine.config.tapeLength
         let population = engine.config.population
 
-        // Read first 100 tapes and check entropy
         let ptr = engine.soupBuffer.contents().bindMemory(
             to: UInt8.self,
             capacity: population * tapeLength
@@ -37,7 +36,6 @@ struct MetalIntegrationTests {
         }
         let avgEntropy = totalEntropy / Double(sampleCount)
 
-        // Random 64-byte tapes should have entropy ~5.5-6.0
         #expect(avgEntropy > 4.0, "Expected high entropy for random data, got \(avgEntropy)")
         #expect(avgEntropy < 7.0, "Entropy suspiciously high: \(avgEntropy)")
     }
@@ -52,7 +50,6 @@ struct MetalIntegrationTests {
             capacity: population * tapeLength
         )
 
-        // Hash entire soup before step (sample-based: hash every 1000th tape)
         let sampleStride = max(1, population / 1000)
         var beforeHashes: [Int: [UInt8]] = [:]
         for i in stride(from: 0, to: population, by: sampleStride) {
@@ -69,49 +66,38 @@ struct MetalIntegrationTests {
 
         #expect(engine.generation == 30)
 
-        // Check that some sampled tapes changed
         var changed = 0
         for (i, before) in beforeHashes {
             let after = Array(UnsafeBufferPointer(start: ptr + i * tapeLength, count: tapeLength))
             if after != before { changed += 1 }
         }
-        // 500K interactions touch ~1M programs. With 1000 samples across the population,
-        // we expect several hits.
-        #expect(changed > 0, "No tapes changed after GPU step (\(beforeHashes.count) samples) — BFF kernel may not be working")
+        #expect(changed > 0, "No tapes changed after GPU step (\(beforeHashes.count) samples)")
     }
 
-    @Test("GPU stats compute produces valid L1 entropy values")
-    func gpuStatsProduceValidEntropy() throws {
+    @Test("CPU L1 stats produce valid entropy values")
+    func cpuL1StatsProduceValidEntropy() throws {
         let engine = try SoupEngine()
 
-        // Dispatch stats
-        let cb = engine.commandQueue.makeCommandBuffer()!
-        engine.dispatchStats(commandBuffer: cb)
-        cb.commit()
-        cb.waitUntilCompleted()
+        // Populate L1 from CPU sampling
+        engine.populateL1FromCPU()
 
-        // Read L1 summary buffer
         let l1Count = 256 * 256
         let l1Ptr = engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
 
         var nonZero = 0
         var sum: Float = 0
-        var minVal: Float = .infinity
         var maxVal: Float = -.infinity
         for i in 0..<l1Count {
             let v = l1Ptr[i]
             if v > 0 {
                 nonZero += 1
                 sum += v
-                minVal = min(minVal, v)
                 maxVal = max(maxVal, v)
             }
         }
 
-        #expect(nonZero > 0, "L1 summary is all zeros — stats kernel didn't produce data")
-
+        #expect(nonZero > 0, "L1 summary is all zeros")
         let avg = sum / Float(nonZero)
-        // Random data: per-block entropy should be ~5.0-6.5 (depends on block size)
         #expect(avg > 3.0, "L1 average entropy too low: \(avg)")
         #expect(avg < 8.1, "L1 average entropy too high: \(avg)")
         #expect(maxVal <= 8.0, "L1 max entropy exceeds theoretical max: \(maxVal)")
@@ -121,13 +107,6 @@ struct MetalIntegrationTests {
     func entropyTrackerUpdates() throws {
         let engine = try SoupEngine()
 
-        // First dispatch stats to populate L1
-        let cb1 = engine.commandQueue.makeCommandBuffer()!
-        engine.dispatchStats(commandBuffer: cb1)
-        cb1.commit()
-        cb1.waitUntilCompleted()
-
-        // Now update entropy tracker (CPU-side sampling)
         let ptr = engine.soupBuffer.contents().bindMemory(
             to: UInt8.self,
             capacity: engine.config.population * engine.config.tapeLength
@@ -139,46 +118,29 @@ struct MetalIntegrationTests {
             generation: 0
         )
 
-        // Entropy of random data should be high
         #expect(engine.entropyTracker.globalEntropy > 5.0, "Global entropy too low: \(engine.entropyTracker.globalEntropy)")
         #expect(engine.entropyTracker.globalEntropy < 7.0, "Global entropy too high: \(engine.entropyTracker.globalEntropy)")
-
-        // Compression ratio of random data should be near 1.0 (incompressible)
         #expect(engine.entropyTracker.compressionRatio > 0.9, "Compression ratio too low: \(engine.entropyTracker.compressionRatio)")
-
-        // Should have entropy history
         #expect(engine.entropyTracker.entropyHistory.count == 1)
-
-        // Should have instruction frequencies (BFF commands in random data)
         #expect(!engine.entropyTracker.instructionFrequencies.isEmpty, "No instruction frequencies found")
-
-        // Should have top programs ranked
         #expect(engine.entropyTracker.topPrograms.count > 0, "No top programs ranked")
     }
 
-    @Test("Full frame simulation: stats + step + entropy tracker")
+    @Test("Full frame simulation: step + CPU stats + entropy tracker")
     func fullFrameSimulation() throws {
         let engine = try SoupEngine()
 
-        // Simulate what SoupRenderer.draw() does for the first frame
-        let cb = engine.commandQueue.makeCommandBuffer()!
-
-        // Frame 0: compute stats BEFORE step (to see initial state)
-        engine.dispatchStats(commandBuffer: cb)
-        engine.step(commandBuffer: cb)
-
-        cb.commit()
-        cb.waitUntilCompleted()
-
-        // Run 29 more steps so generation counter updates (throttled to every 30)
-        for _ in 0..<29 {
-            let cb2 = engine.commandQueue.makeCommandBuffer()!
-            engine.step(commandBuffer: cb2)
-            cb2.commit()
-            cb2.waitUntilCompleted()
+        // Run 30 steps so generation updates
+        for _ in 0..<30 {
+            let cb = engine.commandQueue.makeCommandBuffer()!
+            engine.step(commandBuffer: cb)
+            cb.commit()
+            cb.waitUntilCompleted()
         }
 
-        // Now do what the completedHandler does: update entropy tracker and copy L1
+        // CPU stats
+        engine.populateL1FromCPU()
+
         let ptr = engine.soupBuffer.contents().bindMemory(
             to: UInt8.self,
             capacity: engine.config.population * engine.config.tapeLength
@@ -190,21 +152,19 @@ struct MetalIntegrationTests {
             generation: engine.generation
         )
 
+        engine.updateActivityMetric()
+
         let l1Count = 256 * 256
         let l1Ptr = engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
         let l1Data = Array(UnsafeBufferPointer(start: l1Ptr, count: l1Count))
 
-        // Verify all pieces populated
         #expect(engine.generation == 30)
         #expect(engine.entropyTracker.globalEntropy > 0)
         #expect(engine.entropyTracker.topPrograms.count > 0)
         #expect(!engine.entropyTracker.instructionFrequencies.isEmpty)
 
-        // L1 data should have non-zero values
         let nonZeroL1 = l1Data.filter { $0 > 0 }.count
-        #expect(nonZeroL1 > 0, "L1 summary data is empty after frame")
-
-        // Verify L1 values are in valid entropy range [0, 8]
+        #expect(nonZeroL1 > 0, "L1 summary data is empty")
         let maxL1 = l1Data.max() ?? 0
         #expect(maxL1 <= 8.001, "L1 value exceeds max Shannon entropy: \(maxL1)")
     }
@@ -217,11 +177,9 @@ struct MetalIntegrationTests {
         #expect(tape != nil)
         #expect(tape!.count == 64)
 
-        // Random data — at least some non-zero bytes
         let nonZero = tape!.filter { $0 != 0 }.count
         #expect(nonZero > 0, "Tape is all zeros")
 
-        // Out of bounds returns nil
         let oob = engine.readTapeData(programIndex: engine.config.population + 1)
         #expect(oob == nil)
     }
@@ -230,12 +188,8 @@ struct MetalIntegrationTests {
     func multipleFrames() throws {
         let engine = try SoupEngine()
 
-        // Run 30 frames (generation updates every 30 steps)
-        for f in 0..<30 {
+        for _ in 0..<30 {
             let cb = engine.commandQueue.makeCommandBuffer()!
-            if f == 0 {
-                engine.dispatchStats(commandBuffer: cb)
-            }
             engine.step(commandBuffer: cb)
             cb.commit()
             cb.waitUntilCompleted()
@@ -243,16 +197,12 @@ struct MetalIntegrationTests {
 
         #expect(engine.generation == 30)
 
-        // Run stats after 10 frames
-        let cb = engine.commandQueue.makeCommandBuffer()!
-        engine.dispatchStats(commandBuffer: cb)
-        cb.commit()
-        cb.waitUntilCompleted()
+        engine.populateL1FromCPU()
 
         let l1Count = 256 * 256
         let l1Ptr = engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
         let nonZero = (0..<l1Count).filter { l1Ptr[$0] > 0 }.count
-        #expect(nonZero > 0, "L1 summary empty after 10 frames")
+        #expect(nonZero > 0, "L1 summary empty after 30 frames")
     }
 
     @Test("Frame timing completes in reasonable time")
@@ -265,7 +215,6 @@ struct MetalIntegrationTests {
         w.commit()
         w.waitUntilCompleted()
 
-        // Benchmark 10 frames
         let n = 10
         let start = CFAbsoluteTimeGetCurrent()
         for _ in 0..<n {
@@ -276,8 +225,6 @@ struct MetalIntegrationTests {
         }
         let msPerFrame = (CFAbsoluteTimeGetCurrent() - start) / Double(n) * 1000.0
 
-        // Debug builds are slower and large populations (160M) are memory-heavy.
-        // Just verify it completes without crashing. Release build benchmarks are more meaningful.
         #expect(msPerFrame < 2000, "Frame time \(msPerFrame)ms — something is seriously wrong")
     }
 }

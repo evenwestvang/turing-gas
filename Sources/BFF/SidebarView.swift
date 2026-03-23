@@ -48,9 +48,14 @@ public struct SidebarView: View {
             }
 
             sidebarPanel("ENTROPY / GEN") {
-                EntropyGraphView(history: engine.entropyTracker.entropyHistory)
+                EntropyGraphView(history: engine.entropyTracker.entropyHistory, maxValue: 8.0, color: .green)
             }
-            .frame(minHeight: 60)
+            .frame(minHeight: 50)
+
+            sidebarPanel("ACTIVITY / GEN") {
+                EntropyGraphView(history: engine.activityHistory, maxValue: 100.0, color: .orange)
+            }
+            .frame(minHeight: 50)
 
             sidebarPanel("BFF INSTR FREQ") {
                 InstructionFrequencyView(frequencies: engine.entropyTracker.instructionFrequencies)
@@ -171,9 +176,13 @@ public struct MiniMapView: View {
 
 public struct EntropyGraphView: View {
     let history: [Double]
+    let maxValue: Double
+    let color: Color
 
-    public init(history: [Double]) {
+    public init(history: [Double], maxValue: Double = 8.0, color: Color = .green) {
         self.history = history
+        self.maxValue = maxValue
+        self.color = color
     }
 
     public var body: some View {
@@ -185,12 +194,12 @@ public struct EntropyGraphView: View {
                     let count = history.count
                     for (i, val) in history.enumerated() {
                         let x = w * CGFloat(i) / CGFloat(count - 1)
-                        let y = h * (1 - CGFloat(val / 8.0))
+                        let y = h * (1 - CGFloat(min(val / maxValue, 1.0)))
                         if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
                         else { path.addLine(to: CGPoint(x: x, y: y)) }
                     }
                 }
-                .stroke(Color.green, lineWidth: 1)
+                .stroke(color, lineWidth: 1)
             }
         }
     }

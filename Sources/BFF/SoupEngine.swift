@@ -7,7 +7,6 @@ import CoreGraphics
 public final class SoupEngine {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
-    public let statsQueue: MTLCommandQueue  // separate queue so stats don't block rendering
     public let computePipeline: MTLComputePipelineState
 
     public let soupBuffer: MTLBuffer
@@ -15,21 +14,15 @@ public final class SoupEngine {
     public let paramsBuffer: MTLBuffer
     public let activityBuffer: MTLBuffer  // per-interaction BFF instruction counts
 
-    // Summary buffers for hierarchical visualization
+    // L1 summary buffer populated from CPU sampling (no GPU stats — avoids 10GB bandwidth contention)
     public let l1SummaryBuffer: MTLBuffer  // 256*256 = 65536 floats
-    public let l2SummaryBuffer: MTLBuffer  // 1024*1024 = 1048576 floats
-    let l1Pipeline: MTLComputePipelineState
-    let l2Pipeline: MTLComputePipelineState
-    let l1BlockSize: Int  // programs per L1 block
-    let l2BlockSize: Int  // programs per L2 block
 
-    // Mini-map image built from L1 data (replaces raw array for performance)
+    // Mini-map image built from L1 data
     public var miniMapImage: CGImage? = nil
 
     public let config: SoupConfig
 
-    /// Generation counter visible to SwiftUI — updated every 30 steps to avoid
-    /// triggering 120 re-renders/sec of the entire view tree.
+    /// Generation counter visible to SwiftUI — updated every 30 steps to reduce re-renders.
     public private(set) var generation: UInt64 = 0
     @ObservationIgnored
     private var _rawGeneration: UInt64 = 0
@@ -39,15 +32,12 @@ public final class SoupEngine {
     public var selectedProgramIndex: Int? = nil
 
     /// Average BFF instructions executed per interaction (out of maxSteps).
-    /// For random noise: ~10/256 ≈ 3.9%. Self-replicators push this much higher.
     public var computationalActivity: Double = 0.0
+    /// Activity history for charting (activity % per stats update).
+    public var activityHistory: [Double] = []
 
-    /// Rolling average frame time in ms — updated sparingly to avoid churn.
-    @ObservationIgnored
-    public var frameTimeMs: Double = 0.0
-    /// Published frame time — updated every 30 frames.
-    public var displayedFrameTimeMs: Double = 0.0
-
+    // Grid dimensions for L1 population
+    let gridWidth: Int
 
     public init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -55,12 +45,10 @@ public final class SoupEngine {
         }
         self.device = device
 
-        guard let queue = device.makeCommandQueue(),
-              let statsQ = device.makeCommandQueue() else {
+        guard let queue = device.makeCommandQueue() else {
             throw SoupError.noCommandQueue
         }
         self.commandQueue = queue
-        self.statsQueue = statsQ
 
         // Compile Metal shaders from source (SPM doesn't compile .metal into .metallib)
         let bffLibrary = try Self.compileShader(device: device, resourceName: "BFFKernel")
@@ -69,19 +57,12 @@ public final class SoupEngine {
         }
         self.computePipeline = try device.makeComputePipelineState(function: function)
 
-        // Stats compute pipelines
-        let statsLibrary = try Self.compileShader(device: device, resourceName: "StatsKernel")
-        guard let l1Func = statsLibrary.makeFunction(name: "compute_l1_summary"),
-              let l2Func = statsLibrary.makeFunction(name: "compute_l2_summary") else {
-            throw SoupError.noKernelFunction("compute_l1/l2_summary")
-        }
-        self.l1Pipeline = try device.makeComputePipelineState(function: l1Func)
-        self.l2Pipeline = try device.makeComputePipelineState(function: l2Func)
-
         // Configure population to auto-size based on available memory
         let availableMemory = ProcessInfo.processInfo.physicalMemory
         let tapeLength = SoupConfig.tapeDefault
         let population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
+
+        self.gridWidth = Int(ceil(sqrt(Double(population))))
 
         let soupSize = population * tapeLength
         guard let soupBuf = device.makeBuffer(length: soupSize, options: .storageModeShared) else {
@@ -120,18 +101,12 @@ public final class SoupEngine {
         }
         self.paramsBuffer = paramsBuf
 
-        // Summary buffers
-        let l1Count = 256 * 256  // 65536
-        let l2Count = 1024 * 1024 // 1048576
-        self.l1BlockSize = max(1, population / l1Count)
-        self.l2BlockSize = max(1, population / l2Count)
-
-        guard let l1Buf = device.makeBuffer(length: l1Count * MemoryLayout<Float>.stride, options: .storageModeShared),
-              let l2Buf = device.makeBuffer(length: l2Count * MemoryLayout<Float>.stride, options: .storageModeShared) else {
+        // L1 summary buffer (CPU-populated, no GPU stats needed)
+        let l1Count = 256 * 256
+        guard let l1Buf = device.makeBuffer(length: l1Count * MemoryLayout<Float>.stride, options: .storageModeShared) else {
             throw SoupError.bufferAllocationFailed(l1Count * 4)
         }
         self.l1SummaryBuffer = l1Buf
-        self.l2SummaryBuffer = l2Buf
 
         self.config = SoupConfig(
             population: population,
@@ -155,7 +130,6 @@ public final class SoupEngine {
         encoder.endEncoding()
 
         _rawGeneration += 1
-        // Only update the observable property every 30 steps (~2/sec at 60fps×2 steps)
         if _rawGeneration % 30 == 0 {
             generation = _rawGeneration
         }
@@ -165,7 +139,6 @@ public final class SoupEngine {
     public func updateActivityMetric() {
         let interactions = config.interactionsPerFrame
         let ptr = activityBuffer.contents().bindMemory(to: UInt32.self, capacity: interactions)
-        // Sample 10K interactions for speed
         let sampleCount = min(10_000, interactions)
         let stride = max(1, interactions / sampleCount)
         var total: UInt64 = 0
@@ -176,45 +149,59 @@ public final class SoupEngine {
         }
         let avg = count > 0 ? Double(total) / Double(count) : 0
         computationalActivity = avg
+
+        let maxSteps = Double(config.stepsPerInteraction)
+        let pct = maxSteps > 0 ? avg / maxSteps * 100.0 : 0
+        activityHistory.append(pct)
+        if activityHistory.count > 1000 { activityHistory.removeFirst() }
     }
 
-    public func dispatchStats(commandBuffer: MTLCommandBuffer) {
-        // L1 summary
-        if let encoder = commandBuffer.makeComputeCommandEncoder() {
-            encoder.setComputePipelineState(l1Pipeline)
-            encoder.setBuffer(soupBuffer, offset: 0, index: 0)
-            encoder.setBuffer(l1SummaryBuffer, offset: 0, index: 1)
-            var pop = UInt32(config.population)
-            var tape = UInt32(config.tapeLength)
-            var block = UInt32(l1BlockSize)
-            encoder.setBytes(&pop, length: 4, index: 2)
-            encoder.setBytes(&tape, length: 4, index: 3)
-            encoder.setBytes(&block, length: 4, index: 4)
-            let l1Count = 256 * 256
-            encoder.dispatchThreads(
-                MTLSize(width: l1Count, height: 1, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
-            )
-            encoder.endEncoding()
-        }
+    /// Populate L1 summary buffer from CPU sampling on current thread.
+    /// Samples a few programs per L1 cell to approximate block entropy.
+    /// Fast enough to run on a background thread without blocking GPU.
+    public func populateL1FromCPU() {
+        let population = config.population
+        let tapeLength = config.tapeLength
+        let ptr = soupBuffer.contents().bindMemory(to: UInt8.self, capacity: population * tapeLength)
+        let l1Ptr = l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: 256 * 256)
+        let gw = gridWidth
+        let samplesPerCell = 4
 
-        // L2 summary
-        if let encoder = commandBuffer.makeComputeCommandEncoder() {
-            encoder.setComputePipelineState(l2Pipeline)
-            encoder.setBuffer(soupBuffer, offset: 0, index: 0)
-            encoder.setBuffer(l2SummaryBuffer, offset: 0, index: 1)
-            var pop = UInt32(config.population)
-            var tape = UInt32(config.tapeLength)
-            var block = UInt32(l2BlockSize)
-            encoder.setBytes(&pop, length: 4, index: 2)
-            encoder.setBytes(&tape, length: 4, index: 3)
-            encoder.setBytes(&block, length: 4, index: 4)
-            let l2Count = 1024 * 1024
-            encoder.dispatchThreads(
-                MTLSize(width: l2Count, height: 1, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
-            )
-            encoder.endEncoding()
+        for cy in 0..<256 {
+            for cx in 0..<256 {
+                // Map L1 cell to program grid region
+                let progX0 = cx * gw / 256
+                let progY0 = cy * gw / 256
+                let progX1 = min((cx + 1) * gw / 256, gw)
+                let progY1 = min((cy + 1) * gw / 256, gw)
+                let cellW = max(1, progX1 - progX0)
+                let cellH = max(1, progY1 - progY0)
+
+                var totalEntropy: Float = 0
+                var count = 0
+                for _ in 0..<samplesPerCell {
+                    let px = progX0 + Int.random(in: 0..<cellW)
+                    let py = progY0 + Int.random(in: 0..<cellH)
+                    let idx = py * gw + px
+                    guard idx < population else { continue }
+
+                    // Compute Shannon entropy for this program
+                    let base = idx * tapeLength
+                    var counts = [UInt8](repeating: 0, count: 256)
+                    for b in 0..<tapeLength {
+                        counts[Int(ptr[base + b])] &+= 1
+                    }
+                    var entropy: Float = 0
+                    let ftotal = Float(tapeLength)
+                    for c in counts where c > 0 {
+                        let p = Float(c) / ftotal
+                        entropy -= p * log2(p)
+                    }
+                    totalEntropy += entropy
+                    count += 1
+                }
+                l1Ptr[cy * 256 + cx] = count > 0 ? totalEntropy / Float(count) : 0
+            }
         }
     }
 

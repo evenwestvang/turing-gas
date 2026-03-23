@@ -6,15 +6,13 @@ public struct StatsBarView: View {
     let entropy: Double
     let activity: Double
     let maxSteps: Int
-    let frameTimeMs: Double
 
-    public init(generation: UInt64, population: Int, entropy: Double, activity: Double, maxSteps: Int, frameTimeMs: Double) {
+    public init(generation: UInt64, population: Int, entropy: Double, activity: Double, maxSteps: Int) {
         self.generation = generation
         self.population = population
         self.entropy = entropy
         self.activity = activity
         self.maxSteps = maxSteps
-        self.frameTimeMs = frameTimeMs
     }
 
     public var body: some View {
@@ -31,8 +29,6 @@ public struct StatsBarView: View {
             statItem("ENTROPY", String(format: "%.3f", entropy), color: entropy < 6.0 ? .green : .white)
             let actPct = maxSteps > 0 ? activity / Double(maxSteps) * 100.0 : 0
             statItem("ACTIVITY", String(format: "%.1f%%", actPct), color: actPct > 10.0 ? .green : .white)
-            let fps = frameTimeMs > 0 ? 1000.0 / frameTimeMs : 0
-            statItem("FPS", String(format: "%.0f", fps), color: fps >= 50 ? .white : .red)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
