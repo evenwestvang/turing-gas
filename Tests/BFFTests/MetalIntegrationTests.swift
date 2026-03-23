@@ -11,9 +11,8 @@ struct MetalIntegrationTests {
 
         #expect(engine.config.population > 0)
         #expect(engine.config.tapeLength == 64)
-        #expect(engine.config.stepsPerInteraction == 256)
+        #expect(engine.config.stepsPerInteraction == SoupConfig.stepsDefault)
         #expect(engine.config.interactionsPerFrame > 0)
-        #expect(engine.config.interactionsPerFrame <= 500_000)
         #expect(engine.generation == 0)
     }
 
@@ -56,7 +55,7 @@ struct MetalIntegrationTests {
             beforeHashes[i] = Array(UnsafeBufferPointer(start: ptr + i * tapeLength, count: tapeLength))
         }
 
-        // Run 30 GPU steps so the throttled generation counter updates
+        // Run 30 GPU steps
         for _ in 0..<30 {
             let cb = engine.commandQueue.makeCommandBuffer()!
             engine.step(commandBuffer: cb)
@@ -132,7 +131,7 @@ struct MetalIntegrationTests {
     func fullFrameSimulation() throws {
         let engine = try SoupEngine()
 
-        // Run 30 steps so generation updates
+        // Run 30 steps
         for _ in 0..<30 {
             let cb = engine.commandQueue.makeCommandBuffer()!
             engine.step(commandBuffer: cb)

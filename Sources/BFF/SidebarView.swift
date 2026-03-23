@@ -62,25 +62,23 @@ public struct SidebarView: View {
             }
             .frame(minHeight: 50)
 
-            sidebarPanel("COMPRESSION") {
-                HStack(spacing: 4) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(Color(white: 0.1))
-                            Rectangle()
-                                .fill(Color.orange)
-                                .frame(width: geo.size.width * engine.entropyTracker.compressionRatio)
-                        }
-                        .cornerRadius(2)
-                    }
-                    .frame(height: 6)
-                    Text(String(format: "%.2f", engine.entropyTracker.compressionRatio))
-                        .font(.system(size: 9, design: .monospaced))
-                        .fontWeight(.bold)
-                        .foregroundStyle(.orange)
+            HStack(spacing: 2) {
+                sidebarPanel("ENTROPY") {
+                    metricBar(
+                        value: engine.entropyTracker.globalEntropy / 8.0,
+                        label: String(format: "%.2f", engine.entropyTracker.globalEntropy),
+                        color: .green
+                    )
+                }
+                sidebarPanel("COMPRESSION") {
+                    metricBar(
+                        value: engine.entropyTracker.compressionRatio,
+                        label: String(format: "%.3f", engine.entropyTracker.compressionRatio),
+                        color: .orange
+                    )
                 }
             }
-            .frame(height: 30)
+            .frame(height: 40)
         }
         .frame(width: 200)
     }
@@ -98,10 +96,29 @@ public struct SidebarView: View {
         .border(Color(white: 0.13), width: 1)
     }
 
+    private func metricBar(value: Double, label: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color(white: 0.1))
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: geo.size.width * min(max(value, 0), 1))
+                }
+                .cornerRadius(2)
+            }
+            .frame(height: 6)
+            Text(label)
+                .font(.system(size: 9, design: .monospaced))
+                .fontWeight(.bold)
+                .foregroundStyle(color)
+        }
+    }
+
     private func entropyColor(_ e: Double) -> Color {
         let t = min(max(e / 8.0, 0), 1)
         let s = 1.0 - t  // bright for low entropy
-        return Color(red: s * s * 0.6 + s * 0.4, green: s * s * s * 0.5 + s * s * 0.3, blue: s * s * s * s * 0.3)
+        return Color(red: s * s * 0.6 + s * 0.4 + 0.07, green: s * s * s * 0.5 + s * s * 0.3 + 0.03, blue: s * s * s * s * 0.3)
     }
 }
 
@@ -219,21 +236,25 @@ public struct InstructionFrequencyView: View {
     }
 
     public var body: some View {
-        let maxVal = frequencies.values.max() ?? 1
+        let maxVal = max(frequencies.values.max() ?? 1, 1)
         HStack(spacing: 2) {
             ForEach(Array(commands.enumerated()), id: \.offset) { i, cmd in
                 VStack(spacing: 1) {
                     GeometryReader { geo in
                         let count = frequencies[cmd.0] ?? 0
-                        let height = geo.size.height * CGFloat(count) / CGFloat(maxVal)
-                        VStack {
-                            Spacer()
-                            Rectangle()
-                                .fill(Color(hue: hues[i] / 360.0, saturation: 0.7, brightness: 0.8))
-                                .frame(height: max(height, 1))
-                                .cornerRadius(1)
+                        let fraction = CGFloat(count) / CGFloat(maxVal)
+                        let barHeight = geo.size.height * min(fraction, 1.0)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if barHeight > 0 {
+                                Rectangle()
+                                    .fill(Color(hue: hues[i] / 360.0, saturation: 0.7, brightness: 0.8))
+                                    .frame(height: barHeight)
+                                    .cornerRadius(1)
+                            }
                         }
                     }
+                    .clipped()
                     Text(cmd.1)
                         .font(.system(size: 6, design: .monospaced))
                         .foregroundStyle(Color(white: 0.4))

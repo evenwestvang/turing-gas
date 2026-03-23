@@ -28,44 +28,38 @@ struct VisualParams {
 };
 
 // Warm palette: low t = bright (interesting), high t = dark (noise)
+// Floor values ensure random data is dark-red, not pure black (distinguishable from bg)
 static float4 warmColor(float t) {
     float s = 1.0f - clamp(t, 0.0f, 1.0f);
-    float r = s * s * 0.6f + s * 0.4f;
-    float g = s * s * s * 0.5f + s * s * 0.3f;
+    float r = s * s * 0.6f + s * 0.4f + 0.07f;
+    float g = s * s * s * 0.5f + s * s * 0.3f + 0.03f;
     float b = s * s * s * s * 0.3f;
     return float4(r, g, b, 1.0f);
 }
 
-// Per-program Shannon entropy → color. Maps [0, 8] to warm palette.
-static float4 entropyToColor(float entropy) {
-    return warmColor(entropy / 8.0f);
-}
-
 // Block compression ratio → color. Maps [0, 1] to warm palette.
 // Low ratio = self-similar (bright), high ratio = random (dark).
+// Remaps [0.75, 1.0] → [0, 1] — the actual interesting range for LZ4 compression.
 static float4 compressionToColor(float ratio) {
-    return warmColor(ratio);
+    float t = clamp(ratio, 0.0f, 1.0f);
+    t = clamp((t - 0.75f) * 4.0f, 0.0f, 1.0f);
+    return warmColor(t);
 }
 
-// Compute Shannon entropy for a single program tape
-static float programEntropy(device const uchar* soup, uint programIdx, uint tapeLength) {
-    thread uchar counts[256];
-    for (int i = 0; i < 256; i++) counts[i] = 0;
-
+// Cheap per-program hash from 4 sampled bytes — no thread-local storage needed
+static float programHash(device const uchar* soup, uint programIdx, uint tapeLength) {
     uint base = programIdx * tapeLength;
-    for (uint i = 0; i < tapeLength; i++) {
-        counts[soup[base + i]]++;
-    }
+    uint hash = soup[base] + soup[base + 16] * 7u + soup[base + 32] * 13u + soup[base + 48] * 19u;
+    return float(hash % 256) / 256.0f;
+}
 
-    float ftotal = float(tapeLength);
-    float entropy = 0.0f;
-    for (int i = 0; i < 256; i++) {
-        if (counts[i] > 0) {
-            float p = float(counts[i]) / ftotal;
-            entropy -= p * log2(p);
-        }
-    }
-    return entropy;
+// L1 compression ratio for a given grid cell
+static float l1Ratio(device const float* l1Summary, uint col, uint row,
+                      uint gridWidth, uint l1GridWidth) {
+    float l1Scale = float(l1GridWidth) / float(gridWidth);
+    uint l1x = min(uint(float(col) * l1Scale), l1GridWidth - 1);
+    uint l1y = min(uint(float(row) * l1Scale), l1GridWidth - 1);
+    return l1Summary[l1y * l1GridWidth + l1x];
 }
 
 // Grayscale byte visualization. BFF instructions slightly brighter.
@@ -100,19 +94,23 @@ fragment float4 soup_fragment(
 
     float pixelsPerProgram = params.screenWidth / params.viewScale;
 
-    // --- 8×8 byte grid view ---
+    // --- 8×8 byte grid view with entropy tint ---
     if (pixelsPerProgram >= 8.0f) {
         uint col = uint(wx);
         uint row = uint(wy);
         uint programIdx = row * params.gridWidth + col;
         if (programIdx >= params.population) return bg;
 
+        // Get L1 compression ratio for entropy tint
+        float ratio = l1Ratio(l1Summary, col, row, params.gridWidth, params.l1GridWidth);
+        float4 tint = compressionToColor(ratio);
+
         float fx = fract(wx);
         float fy = fract(wy);
 
-        // Border around each program
+        // Border around each program — tinted by compression
         if (fx < 0.04f || fx > 0.96f || fy < 0.04f || fy > 0.96f) {
-            return float4(0.25f, 0.2f, 0.15f, 1.0f);
+            return mix(float4(0.25f, 0.2f, 0.15f, 1.0f), tint, 0.5f);
         }
 
         // Thin grid lines between byte cells
@@ -127,18 +125,35 @@ fragment float4 soup_fragment(
         uint byteIdx = byteRow * 8 + byteCol;
 
         uint offset = programIdx * params.tapeLength + byteIdx;
-        return byteToColor(soup[offset]);
+        float4 byteColor = byteToColor(soup[offset]);
+        // Blend 20% entropy tint into byte color
+        return mix(byteColor, tint, 0.2f);
     }
 
-    // --- Per-program entropy (shader-computed) ---
+    // --- Per-program view: L1 compression + per-program variation ---
     if (pixelsPerProgram >= 1.0f) {
         uint col = uint(wx);
         uint row = uint(wy);
         uint programIdx = row * params.gridWidth + col;
         if (programIdx >= params.population) return bg;
 
-        float entropy = programEntropy(soup, programIdx, params.tapeLength);
-        return entropyToColor(entropy);
+        // L1 compression sets base color
+        float ratio = l1Ratio(l1Summary, col, row, params.gridWidth, params.l1GridWidth);
+
+        // Per-program variation from cheap 4-byte hash (±10%)
+        float h = programHash(soup, programIdx, params.tapeLength);
+        ratio = clamp(ratio + (h - 0.5f) * 0.2f, 0.0f, 1.0f);
+
+        // Subtle program borders when zoomed enough
+        if (pixelsPerProgram >= 3.0f) {
+            float fx = fract(wx);
+            float fy = fract(wy);
+            if (fx < 0.03f || fx > 0.97f || fy < 0.03f || fy > 0.97f) {
+                return float4(0.12f, 0.09f, 0.06f, 1.0f);
+            }
+        }
+
+        return compressionToColor(ratio);
     }
 
     // --- L1 overview: block compression ratio ---

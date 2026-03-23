@@ -15,15 +15,23 @@ struct SoupConfigTests {
         #expect(popLarge == SoupConfig.maxSoupBytes / 64)
     }
 
-    @Test("Auto-tune caps interactions at 500K")
+    @Test("Auto-tune keeps constant GPU budget across maxSteps")
     func autoTuneInteractions() {
-        let interactions = SoupConfig.autoTuneInteractions(population: 16_000_000)
-        #expect(interactions == 500_000)
+        // With 256 steps: budget/256 = 500K interactions
+        let at256 = SoupConfig.autoTuneInteractions(population: 16_000_000, maxSteps: 256)
+        #expect(at256 == 500_000)
+
+        // With 8192 steps: budget/8192 ≈ 15625 interactions
+        let at8192 = SoupConfig.autoTuneInteractions(population: 16_000_000, maxSteps: 8192)
+        #expect(at8192 == 15_625)
+
+        // Total work stays roughly constant
+        #expect(at256 * 256 == at8192 * 8192)
     }
 
     @Test("Auto-tune caps at population/2 for small populations")
     func autoTuneSmallPopulation() {
-        let interactions = SoupConfig.autoTuneInteractions(population: 1000)
+        let interactions = SoupConfig.autoTuneInteractions(population: 1000, maxSteps: 256)
         #expect(interactions == 500)
     }
 }

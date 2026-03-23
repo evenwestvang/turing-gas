@@ -77,7 +77,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     func pan(by deltaX: CGFloat, deltaY: CGFloat, viewSize: CGSize) {
         let scale = computeViewScale()
         panOffset.x -= Float(deltaX / viewSize.width) * scale
-        panOffset.y += Float(deltaY / viewSize.height) * scale
+        panOffset.y -= Float(deltaY / viewSize.height) * scale
         clampPan()
         updateZoomState()
     }
@@ -144,6 +144,15 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             statsInFlight = true
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 guard let self else { return }
+
+                // Flush GPU writes so CPU sees consistent soup data.
+                // Without this, Apple Silicon caches can serve stale data
+                // to CPU reads, causing partial/asymmetric L1 heatmaps.
+                if let syncCB = self.engine.commandQueue.makeCommandBuffer() {
+                    syncCB.commit()
+                    syncCB.waitUntilCompleted()
+                }
+
                 // Populate L1 from CPU sampling (reads ~10MB, not 10GB)
                 self.engine.populateL1FromCPU()
 
@@ -175,9 +184,16 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // BFF simulation steps — pure GPU, no stats
-        for _ in 0..<stepsPerFrame {
-            engine.step(commandBuffer: commandBuffer)
+        // BFF simulation steps — skip while L1 scan is in progress to keep soup
+        // consistent.  The background stats thread reads the soup buffer sequentially
+        // (top→bottom); if the GPU modifies it concurrently we get horizontal bands
+        // in the heatmap because early cells see "soup at time T" and later cells
+        // see "soup at time T+ΔT".  Pausing here costs a few dozen frames every
+        // 120-frame cycle — negligible.
+        if !statsInFlight {
+            for _ in 0..<stepsPerFrame {
+                engine.step(commandBuffer: commandBuffer)
+            }
         }
 
         // Update visual params
@@ -210,10 +226,12 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         for i in 0..<min(count, size * size) {
             let ratio = l1Ptr[i]  // compression ratio [0, 1]
-            let t = max(Float(0), min(Float(1), ratio))
-            let s: Float = 1.0 - t  // bright for low ratio (self-similar)
-            let r = UInt8((s * s * 0.6 + s * 0.4) * 255)
-            let g = UInt8((s * s * s * 0.5 + s * s * 0.3) * 255)
+            // Remap [0.75, 1.0] → [0, 1] to match shader compressionToColor
+            let t = max(Float(0), min(Float(1), (max(Float(0), min(Float(1), ratio)) - 0.75) * 4.0))
+            let s: Float = 1.0 - t
+            // Floor values match shader warmColor (dark red-brown, not black)
+            let r = UInt8(min((s * s * 0.6 + s * 0.4 + 0.07), 1.0) * 255)
+            let g = UInt8(min((s * s * s * 0.5 + s * s * 0.3 + 0.03), 1.0) * 255)
             let b = UInt8((s * s * s * s * 0.3) * 255)
             pixels[i * 4] = r
             pixels[i * 4 + 1] = g

@@ -14,7 +14,8 @@ public struct MainContentView: View {
                 population: engine.config.population,
                 entropy: engine.entropyTracker.globalEntropy,
                 activity: engine.computationalActivity,
-                maxSteps: engine.config.stepsPerInteraction
+                maxSteps: engine.config.stepsPerInteraction,
+                genPerSec: engine.generationsPerSecond
             )
 
             HStack(spacing: 0) {

@@ -24,12 +24,21 @@ struct BFFApp: App {
             .background(Color(red: 0.04, green: 0.04, blue: 0.04))
             .task {
                 do {
-                    let e = try SoupEngine()
+                    // --- Run configuration (change these to experiment) ---
+                    let pairingMode: PairingMode = .adjacent
+                    let maxSteps = SoupConfig.stepsDefault  // 8192 (paper default)
+                    // let populationOverride: Int? = 131_072  // paper's 2^17
+
+                    let e = try SoupEngine(
+                        pairingMode: pairingMode,
+                        maxSteps: maxSteps
+                    )
                     print("BFF Soup initialized:")
                     print("  Population: \(e.config.population)")
                     print("  Tape length: \(e.config.tapeLength)")
                     print("  Steps/interaction: \(e.config.stepsPerInteraction)")
                     print("  Interactions/frame: \(e.config.interactionsPerFrame)")
+                    print("  Pairing mode: \(e.config.pairingMode)")
                     print("  Soup buffer: \(e.config.population * e.config.tapeLength / (1024*1024)) MB")
                     engine = e
                 } catch {

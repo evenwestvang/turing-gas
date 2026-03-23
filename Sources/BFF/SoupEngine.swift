@@ -15,8 +15,11 @@ public final class SoupEngine {
     public let paramsBuffer: MTLBuffer
     public let activityBuffer: MTLBuffer  // per-interaction BFF instruction counts
 
-    // L1 summary buffer populated from CPU sampling (no GPU stats — avoids 10GB bandwidth contention)
-    public let l1SummaryBuffer: MTLBuffer  // 256*256 = 65536 floats
+    // Double-buffered L1: CPU writes to one, GPU reads the other, swap on completion
+    public let l1Buffers: [MTLBuffer]  // two 256*256 float buffers
+    @ObservationIgnored
+    private var l1ReadIndex: Int = 0  // GPU reads this one
+    public var l1SummaryBuffer: MTLBuffer { l1Buffers[l1ReadIndex] }
 
     // Mini-map image built from L1 data
     public var miniMapImage: CGImage? = nil
@@ -36,11 +39,21 @@ public final class SoupEngine {
     public var computationalActivity: Double = 0.0
     /// Activity history for charting (activity % per stats update).
     public var activityHistory: [Double] = []
+    /// Generations per second (updated with stats).
+    public var generationsPerSecond: Double = 0.0
+    @ObservationIgnored
+    private var lastGenTimestamp: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    @ObservationIgnored
+    private var lastGenCount: UInt64 = 0
 
     // Grid dimensions for L1 population
     let gridWidth: Int
 
-    public init() throws {
+    public init(
+        pairingMode: PairingMode = .geometric,
+        maxSteps: Int = SoupConfig.stepsDefault,
+        populationOverride: Int? = nil
+    ) throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw SoupError.noMetalDevice
         }
@@ -58,10 +71,15 @@ public final class SoupEngine {
         }
         self.computePipeline = try device.makeComputePipelineState(function: function)
 
-        // Configure population to auto-size based on available memory
+        // Configure population
         let availableMemory = ProcessInfo.processInfo.physicalMemory
         let tapeLength = SoupConfig.tapeDefault
-        let population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
+        let population: Int
+        if let override = populationOverride {
+            population = min(override, SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength))
+        } else {
+            population = SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength)
+        }
 
         self.gridWidth = Int(ceil(sqrt(Double(population))))
 
@@ -74,8 +92,8 @@ public final class SoupEngine {
         // Fill with random bytes
         arc4random_buf(soupBuf.contents(), soupSize)
 
-        // Seed buffer for PCG RNG
-        let interactions = SoupConfig.autoTuneInteractions(population: population)
+        // Seed buffer for PCG RNG — auto-tune interactions to keep GPU budget constant
+        let interactions = SoupConfig.autoTuneInteractions(population: population, maxSteps: maxSteps)
         let seedSize = interactions * MemoryLayout<SIMD2<UInt32>>.stride
         guard let seedBuf = device.makeBuffer(length: seedSize, options: .storageModeShared) else {
             throw SoupError.bufferAllocationFailed(seedSize)
@@ -91,29 +109,36 @@ public final class SoupEngine {
         self.activityBuffer = actBuf
 
         // Params buffer
+        let gridHeight = (population + self.gridWidth - 1) / self.gridWidth
         var params = SoupParamsMetal(
             population: UInt32(population),
             tapeLength: UInt32(tapeLength),
-            maxSteps: UInt32(SoupConfig.stepsDefault),
-            interactionsPerFrame: UInt32(interactions)
+            maxSteps: UInt32(maxSteps),
+            interactionsPerFrame: UInt32(interactions),
+            gridWidth: UInt32(self.gridWidth),
+            gridHeight: UInt32(gridHeight),
+            pairingMode: pairingMode.rawValue
         )
         guard let paramsBuf = device.makeBuffer(bytes: &params, length: MemoryLayout<SoupParamsMetal>.stride, options: .storageModeShared) else {
             throw SoupError.bufferAllocationFailed(MemoryLayout<SoupParamsMetal>.stride)
         }
         self.paramsBuffer = paramsBuf
 
-        // L1 summary buffer (CPU-populated, no GPU stats needed)
+        // Double-buffered L1 summary (CPU writes one, GPU reads the other)
         let l1Count = 256 * 256
-        guard let l1Buf = device.makeBuffer(length: l1Count * MemoryLayout<Float>.stride, options: .storageModeShared) else {
-            throw SoupError.bufferAllocationFailed(l1Count * 4)
+        let l1Size = l1Count * MemoryLayout<Float>.stride
+        guard let l1A = device.makeBuffer(length: l1Size, options: .storageModeShared),
+              let l1B = device.makeBuffer(length: l1Size, options: .storageModeShared) else {
+            throw SoupError.bufferAllocationFailed(l1Size)
         }
-        self.l1SummaryBuffer = l1Buf
+        self.l1Buffers = [l1A, l1B]
 
         self.config = SoupConfig(
             population: population,
             tapeLength: tapeLength,
-            stepsPerInteraction: SoupConfig.stepsDefault,
-            interactionsPerFrame: interactions
+            stepsPerInteraction: maxSteps,
+            interactionsPerFrame: interactions,
+            pairingMode: pairingMode
         )
     }
 
@@ -131,9 +156,7 @@ public final class SoupEngine {
         encoder.endEncoding()
 
         _rawGeneration += 1
-        if _rawGeneration % 30 == 0 {
-            generation = _rawGeneration
-        }
+        generation = _rawGeneration
     }
 
     /// Read activity counts and compute average. Call from completion handler.
@@ -155,6 +178,16 @@ public final class SoupEngine {
         let pct = maxSteps > 0 ? avg / maxSteps * 100.0 : 0
         activityHistory.append(pct)
         if activityHistory.count > 1000 { activityHistory.removeFirst() }
+
+        // Gen/sec
+        let now = CFAbsoluteTimeGetCurrent()
+        let dt = now - lastGenTimestamp
+        if dt > 0.1 {
+            let dg = Double(generation - lastGenCount)
+            generationsPerSecond = dg / dt
+            lastGenTimestamp = now
+            lastGenCount = generation
+        }
     }
 
     /// Populate L1 summary buffer with block-level compression ratios.
@@ -215,10 +248,34 @@ public final class SoupEngine {
             }
         }
 
-        let l1Ptr = l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
+        // Diagnostic: 8 row-band averages to pinpoint horizontal banding
+        let bands = 8
+        var bandAvgs = [Float](repeating: 0, count: bands)
+        for b in 0..<bands {
+            let y0 = b * 256 / bands
+            let y1 = (b + 1) * 256 / bands
+            var sum: Float = 0
+            var count = 0
+            for cy in y0..<y1 {
+                for cx in 0..<256 {
+                    sum += l1Data[cy * 256 + cx]
+                    count += 1
+                }
+            }
+            bandAvgs[b] = count > 0 ? sum / Float(count) : 0
+        }
+        let minVal = l1Data.min() ?? 0
+        let maxVal = l1Data.max() ?? 0
+        let bandStr = bandAvgs.enumerated().map { "b\($0.offset)=\(String(format: "%.4f", $0.element))" }.joined(separator: " ")
+        print("[L1 diag] grid=\(gw)×\(gh) pop=\(population) range=[\(String(format: "%.4f", minVal)), \(String(format: "%.4f", maxVal))] \(bandStr)")
+
+        // Write to the INACTIVE buffer, then swap — GPU never reads a partially-written buffer
+        let writeIndex = 1 - l1ReadIndex
+        let l1Ptr = l1Buffers[writeIndex].contents().bindMemory(to: Float.self, capacity: l1Count)
         _ = l1Data.withUnsafeBufferPointer { src in
             memcpy(l1Ptr, src.baseAddress!, l1Count * MemoryLayout<Float>.stride)
         }
+        l1ReadIndex = writeIndex
     }
 
     public func readTapeData(programIndex: Int) -> [UInt8]? {
@@ -239,12 +296,15 @@ public final class SoupEngine {
 
 }
 
-// Must match SoupParams in Metal exactly (4 uint32s, tightly packed)
+// Must match SoupParams in Metal exactly (7 uint32s, tightly packed)
 struct SoupParamsMetal {
     var population: UInt32
     var tapeLength: UInt32
     var maxSteps: UInt32
     var interactionsPerFrame: UInt32
+    var gridWidth: UInt32
+    var gridHeight: UInt32
+    var pairingMode: UInt32
 }
 
 @Observable
