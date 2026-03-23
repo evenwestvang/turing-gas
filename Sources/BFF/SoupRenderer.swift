@@ -74,7 +74,20 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
         commandBuffer.addCompletedHandler { [weak self] _ in
-            self?.engine.signalFrame()
+            guard let self else { return }
+            if self.engine.generation % 60 == 0 {
+                let ptr = self.engine.soupBuffer.contents().bindMemory(
+                    to: UInt8.self,
+                    capacity: self.engine.config.population * self.engine.config.tapeLength
+                )
+                self.engine.entropyTracker.update(
+                    soupPointer: ptr,
+                    population: self.engine.config.population,
+                    tapeLength: self.engine.config.tapeLength,
+                    generation: self.engine.generation
+                )
+            }
+            self.engine.signalFrame()
         }
         commandBuffer.commit()
     }

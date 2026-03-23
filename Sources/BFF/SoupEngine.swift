@@ -14,6 +14,7 @@ public final class SoupEngine {
 
     public let config: SoupConfig
     public private(set) var generation: UInt64 = 0
+    public let entropyTracker = EntropyTracker()
 
     private let frameSemaphore = DispatchSemaphore(value: 3)
 
