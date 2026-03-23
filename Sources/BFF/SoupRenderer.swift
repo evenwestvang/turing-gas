@@ -101,7 +101,9 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-    private let stepsPerFrame = 2
+    /// Adaptive generation count per frame — auto-tuned to maintain ~60fps.
+    private var stepsPerFrame: Int = 4
+    private var lastFrameTime: CFAbsoluteTime = CACurrentMediaTime()
 
     func draw(in view: MTKView) {
         // Handle navigate requests
@@ -184,12 +186,20 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             }
         }
 
+        // Adaptive frame pacing: adjust stepsPerFrame to maintain 60fps.
+        let now = CACurrentMediaTime()
+        let dt = now - lastFrameTime
+        lastFrameTime = now
+        if dt > 0.001 && dt < 1.0 {
+            let targetDt = 1.0 / 60.0  // 16.67ms
+            // Scale proportionally with safety margin
+            let ratio = targetDt / dt
+            let adjusted = Int(Double(stepsPerFrame) * ratio * 0.85)
+            stepsPerFrame = max(1, min(adjusted, 500))
+        }
+
         // BFF simulation steps — skip while L1 scan is in progress to keep soup
-        // consistent.  The background stats thread reads the soup buffer sequentially
-        // (top→bottom); if the GPU modifies it concurrently we get horizontal bands
-        // in the heatmap because early cells see "soup at time T" and later cells
-        // see "soup at time T+ΔT".  Pausing here costs a few dozen frames every
-        // 120-frame cycle — negligible.
+        // consistent (CPU reads soup buffer sequentially during L1 computation).
         if !statsInFlight {
             for _ in 0..<stepsPerFrame {
                 engine.step(commandBuffer: commandBuffer)

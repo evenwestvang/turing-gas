@@ -43,13 +43,16 @@ public struct SoupConfig {
         return usable / tapeLength
     }
 
-    /// Auto-tune interactions per frame to keep GPU budget constant (~128M step-evaluations).
-    /// Benchmarked on M4 Max: 500K interactions × 256 steps ≈ 5.7ms.
-    /// Budget scales inversely with maxSteps so total work stays the same.
+    /// Auto-tune interactions per frame.
+    /// Paper uses interactions = population (every program gets one interaction per gen).
+    /// For large populations that's too expensive, so we cap at a GPU budget.
     public static func autoTuneInteractions(population: Int, maxSteps: Int) -> Int {
-        let budget = 128_000_000  // ~6ms on M4 Max
-        let target = max(1, budget / maxSteps)
+        // Paper-style: one interaction per program per generation
+        let target = population
+        // Hard cap: keep dispatch under ~10ms (allows many gens/frame at 30+ fps)
+        let maxBudget = 1_000_000_000  // 1B step-evaluations ≈ 5-10ms on M4 Max
+        let maxFromBudget = max(1, maxBudget / maxSteps)  // 122K at 8192 steps
         let maxFromPopulation = population / 2
-        return min(target, maxFromPopulation)
+        return min(target, min(maxFromBudget, maxFromPopulation))
     }
 }

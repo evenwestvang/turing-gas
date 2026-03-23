@@ -6,32 +6,30 @@ struct SoupConfigTests {
 
     @Test("Max population calculation")
     func maxPopulation() {
-        // Small input: uses full amount (under 1GB cap)
         let pop = SoupConfig.maxPopulation(bytes: 500_000_000, tapeLength: 64)
         #expect(pop == 500_000_000 / 64)
 
-        // Large input: capped at maxSoupBytes
         let popLarge = SoupConfig.maxPopulation(bytes: 100_000_000_000, tapeLength: 64)
         #expect(popLarge == SoupConfig.maxSoupBytes / 64)
     }
 
-    @Test("Auto-tune keeps constant GPU budget across maxSteps")
-    func autoTuneInteractions() {
-        // With 256 steps: budget/256 = 500K interactions
-        let at256 = SoupConfig.autoTuneInteractions(population: 16_000_000, maxSteps: 256)
-        #expect(at256 == 500_000)
-
-        // With 8192 steps: budget/8192 ≈ 15625 interactions
-        let at8192 = SoupConfig.autoTuneInteractions(population: 16_000_000, maxSteps: 8192)
-        #expect(at8192 == 15_625)
-
-        // Total work stays roughly constant
-        #expect(at256 * 256 == at8192 * 8192)
+    @Test("Auto-tune: paper-size population gets pop/2 interactions")
+    func autoTunePaperSize() {
+        // 131K pop: target=131K, pop/2=65536, budget cap=122K → min = 65536
+        let interactions = SoupConfig.autoTuneInteractions(population: 131_072, maxSteps: 8192)
+        #expect(interactions == 65_536)
     }
 
-    @Test("Auto-tune caps at population/2 for small populations")
+    @Test("Auto-tune: large population hits budget cap")
+    func autoTuneLargePopulation() {
+        // 168M pop: target=168M, pop/2=84M, budget cap=1B/8192=122070 → min = 122070
+        let interactions = SoupConfig.autoTuneInteractions(population: 168_000_000, maxSteps: 8192)
+        #expect(interactions == 122_070)
+    }
+
+    @Test("Auto-tune: tiny population caps at pop/2")
     func autoTuneSmallPopulation() {
-        let interactions = SoupConfig.autoTuneInteractions(population: 1000, maxSteps: 256)
+        let interactions = SoupConfig.autoTuneInteractions(population: 1000, maxSteps: 8192)
         #expect(interactions == 500)
     }
 }
