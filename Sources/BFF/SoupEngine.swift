@@ -12,6 +12,17 @@ public final class SoupEngine {
     public let seedBuffer: MTLBuffer
     public let paramsBuffer: MTLBuffer
 
+    // Summary buffers for hierarchical visualization
+    public let l1SummaryBuffer: MTLBuffer  // 256*256 = 65536 floats
+    public let l2SummaryBuffer: MTLBuffer  // 1024*1024 = 1048576 floats
+    let l1Pipeline: MTLComputePipelineState
+    let l2Pipeline: MTLComputePipelineState
+    let l1BlockSize: Int  // programs per L1 block
+    let l2BlockSize: Int  // programs per L2 block
+
+    // L1 summary data for SwiftUI mini-map (copied from GPU buffer periodically)
+    public var l1SummaryData: [Float] = []
+
     public let config: SoupConfig
     public private(set) var generation: UInt64 = 0
     public let entropyTracker = EntropyTracker()
@@ -39,6 +50,14 @@ public final class SoupEngine {
             throw SoupError.noKernelFunction("bff_step")
         }
         self.computePipeline = try device.makeComputePipelineState(function: function)
+
+        // Stats compute pipelines
+        guard let l1Func = library.makeFunction(name: "compute_l1_summary"),
+              let l2Func = library.makeFunction(name: "compute_l2_summary") else {
+            throw SoupError.noKernelFunction("compute_l1/l2_summary")
+        }
+        self.l1Pipeline = try device.makeComputePipelineState(function: l1Func)
+        self.l2Pipeline = try device.makeComputePipelineState(function: l2Func)
 
         // Configure population to auto-size based on available memory
         // Use ProcessInfo.physicalMemory as a proxy on macOS (os_proc_available_memory is iOS-only)
@@ -76,6 +95,19 @@ public final class SoupEngine {
         }
         self.paramsBuffer = paramsBuf
 
+        // Summary buffers
+        let l1Count = 256 * 256  // 65536
+        let l2Count = 1024 * 1024 // 1048576
+        self.l1BlockSize = max(1, population / l1Count)
+        self.l2BlockSize = max(1, population / l2Count)
+
+        guard let l1Buf = device.makeBuffer(length: l1Count * MemoryLayout<Float>.stride, options: .storageModeShared),
+              let l2Buf = device.makeBuffer(length: l2Count * MemoryLayout<Float>.stride, options: .storageModeShared) else {
+            throw SoupError.bufferAllocationFailed(l1Count * 4)
+        }
+        self.l1SummaryBuffer = l1Buf
+        self.l2SummaryBuffer = l2Buf
+
         self.config = SoupConfig(
             population: population,
             tapeLength: tapeLength,
@@ -97,6 +129,46 @@ public final class SoupEngine {
         encoder.endEncoding()
 
         generation += 1
+    }
+
+    public func dispatchStats(commandBuffer: MTLCommandBuffer) {
+        // L1 summary
+        if let encoder = commandBuffer.makeComputeCommandEncoder() {
+            encoder.setComputePipelineState(l1Pipeline)
+            encoder.setBuffer(soupBuffer, offset: 0, index: 0)
+            encoder.setBuffer(l1SummaryBuffer, offset: 0, index: 1)
+            var pop = UInt32(config.population)
+            var tape = UInt32(config.tapeLength)
+            var block = UInt32(l1BlockSize)
+            encoder.setBytes(&pop, length: 4, index: 2)
+            encoder.setBytes(&tape, length: 4, index: 3)
+            encoder.setBytes(&block, length: 4, index: 4)
+            let l1Count = 256 * 256
+            encoder.dispatchThreads(
+                MTLSize(width: l1Count, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+            )
+            encoder.endEncoding()
+        }
+
+        // L2 summary
+        if let encoder = commandBuffer.makeComputeCommandEncoder() {
+            encoder.setComputePipelineState(l2Pipeline)
+            encoder.setBuffer(soupBuffer, offset: 0, index: 0)
+            encoder.setBuffer(l2SummaryBuffer, offset: 0, index: 1)
+            var pop = UInt32(config.population)
+            var tape = UInt32(config.tapeLength)
+            var block = UInt32(l2BlockSize)
+            encoder.setBytes(&pop, length: 4, index: 2)
+            encoder.setBytes(&tape, length: 4, index: 3)
+            encoder.setBytes(&block, length: 4, index: 4)
+            let l2Count = 1024 * 1024
+            encoder.dispatchThreads(
+                MTLSize(width: l2Count, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+            )
+            encoder.endEncoding()
+        }
     }
 
     public func waitForFrame() {

@@ -58,6 +58,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         // Compute pass
         engine.step(commandBuffer: commandBuffer)
 
+        if engine.generation % 60 == 0 {
+            engine.dispatchStats(commandBuffer: commandBuffer)
+        }
+
         // Render pass
         guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
             engine.signalFrame()
@@ -86,6 +90,14 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                     tapeLength: self.engine.config.tapeLength,
                     generation: self.engine.generation
                 )
+
+                // Copy L1 summary for SwiftUI mini-map
+                let l1Count = 256 * 256
+                let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
+                let l1Data = Array(UnsafeBufferPointer(start: l1Ptr, count: l1Count))
+                DispatchQueue.main.async {
+                    self.engine.l1SummaryData = l1Data
+                }
             }
             self.engine.signalFrame()
         }
