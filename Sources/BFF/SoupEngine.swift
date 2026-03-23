@@ -42,20 +42,17 @@ public final class SoupEngine {
         }
         self.commandQueue = queue
 
-        // Load Metal library from bundle resources
-        guard let libURL = Bundle.module.url(forResource: "default", withExtension: "metallib") else {
-            throw SoupError.noMetalLibrary
-        }
-        let library = try device.makeLibrary(URL: libURL)
-
-        guard let function = library.makeFunction(name: "bff_step") else {
+        // Compile Metal shaders from source (SPM doesn't compile .metal into .metallib)
+        let bffLibrary = try Self.compileShader(device: device, resourceName: "BFFKernel")
+        guard let function = bffLibrary.makeFunction(name: "bff_step") else {
             throw SoupError.noKernelFunction("bff_step")
         }
         self.computePipeline = try device.makeComputePipelineState(function: function)
 
         // Stats compute pipelines
-        guard let l1Func = library.makeFunction(name: "compute_l1_summary"),
-              let l2Func = library.makeFunction(name: "compute_l2_summary") else {
+        let statsLibrary = try Self.compileShader(device: device, resourceName: "StatsKernel")
+        guard let l1Func = statsLibrary.makeFunction(name: "compute_l1_summary"),
+              let l2Func = statsLibrary.makeFunction(name: "compute_l2_summary") else {
             throw SoupError.noKernelFunction("compute_l1/l2_summary")
         }
         self.l1Pipeline = try device.makeComputePipelineState(function: l1Func)
@@ -178,6 +175,15 @@ public final class SoupEngine {
         let offset = programIndex * config.tapeLength
         let ptr = soupBuffer.contents().bindMemory(to: UInt8.self, capacity: config.population * config.tapeLength)
         return Array(UnsafeBufferPointer(start: ptr + offset, count: config.tapeLength))
+    }
+
+    /// Compile a .metal source file from the bundle into a MTLLibrary at runtime.
+    static func compileShader(device: MTLDevice, resourceName: String) throws -> MTLLibrary {
+        guard let url = Bundle.module.url(forResource: resourceName, withExtension: "metal") else {
+            throw SoupError.noMetalLibrary
+        }
+        let source = try String(contentsOf: url)
+        return try device.makeLibrary(source: source, options: nil)
     }
 
     public func waitForFrame() {

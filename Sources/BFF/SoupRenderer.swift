@@ -14,10 +14,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     init(engine: SoupEngine, mtkView: MTKView) throws {
         self.engine = engine
 
-        guard let libURL = Bundle.module.url(forResource: "default", withExtension: "metallib") else {
-            throw SoupError.noMetalLibrary
-        }
-        let library = try engine.device.makeLibrary(URL: libURL)
+        let library = try SoupEngine.compileShader(device: engine.device, resourceName: "SoupVisual")
 
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = library.makeFunction(name: "soup_vertex")
