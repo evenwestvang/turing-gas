@@ -33,7 +33,7 @@ struct SoupParams {
     uint gridWidth;
     uint gridHeight;
     uint pairingMode;      // 0=random, 1=adjacent (3x3), 2=geometric (ctz)
-    uint executionMode;    // 0=competition, 1=overwrite, 2=dual
+    uint executionMode;    // 0=competition, 1=dual
 };
 
 // Maximum workspace per thread: 2 tapes × 256 bytes max = 512 bytes.
@@ -103,16 +103,6 @@ kernel void bff_step(
     ulong offsetA = ulong(idxA) * ulong(tapeLength);
     ulong offsetB = ulong(idxB) * ulong(tapeLength);
 
-    // --- Overwrite mode: just copy A → B, no execution ---
-    if (params.executionMode == 1u) {
-        for (uint i = 0; i < tapeLength; i++) {
-            soup[offsetB + i] = soup[offsetA + i];
-        }
-        seeds[id] = seed;
-        activityCounts[id] = 0;
-        return;
-    }
-
     // --- Load tapes into threadgroup workspace ---
     uint totalLen = tapeLength * 2;
     for (uint i = 0; i < tapeLength; i++) {
@@ -122,7 +112,7 @@ kernel void bff_step(
 
     uint activeSteps = 0;
 
-    if (params.executionMode == 2u) {
+    if (params.executionMode == 1u) {
         // --- Dual pointer mode: both tapes execute in interleaved lockstep ---
         uint ipA = 0;           // Instruction pointer for tape A (starts at 0)
         uint ipB = tapeLength;  // Instruction pointer for tape B (starts at 64)
@@ -285,7 +275,7 @@ kernel void bff_step(
     }
 
     // Write back both tapes (dual mode) or just B (competition mode)
-    if (params.executionMode == 2u) {
+    if (params.executionMode == 1u) {
         // Dual mode: both tapes are active participants, write both back
         for (uint i = 0; i < tapeLength; i++) {
             soup[offsetA + i] = workspace_pool[base + i];

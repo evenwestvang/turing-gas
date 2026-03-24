@@ -15,14 +15,12 @@ public enum PairingMode: UInt32, CaseIterable, CustomStringConvertible {
 }
 
 public enum ExecutionMode: UInt32, CaseIterable, CustomStringConvertible {
-    case competition = 0   // Normal BFF: A's program executes on B's tape
-    case overwrite = 1     // No execution: A's tape copied directly onto B
-    case dual = 2          // Dual pointers: both tapes execute in interleaved lockstep
+    case competition = 0   // Normal BFF: A's program executes on B's tape (paper default)
+    case dual = 1          // Dual pointers: both tapes execute in interleaved lockstep
 
     public var description: String {
         switch self {
         case .competition: return "competition"
-        case .overwrite: return "overwrite"
         case .dual: return "dual"
         }
     }
