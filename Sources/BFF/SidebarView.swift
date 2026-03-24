@@ -159,7 +159,7 @@ public struct MiniMapView: View {
                     let normH = CGFloat(viewScale) / gw
 
                     Rectangle()
-                        .stroke(Color.white, lineWidth: 1)
+                        .stroke(Color(white: 0.3), lineWidth: 1)
                         .frame(
                             width: max(normW * size.width, 2),
                             height: max(normH * size.height, 2)

@@ -50,7 +50,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         mtkView.device = engine.device
         mtkView.preferredFramesPerSecond = 60
         mtkView.colorPixelFormat = .bgra8Unorm
-        mtkView.clearColor = MTLClearColor(red: 0.04, green: 0.04, blue: 0.04, alpha: 1.0)
+        mtkView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1.0)
     }
 
     private func computeViewScale() -> Float {

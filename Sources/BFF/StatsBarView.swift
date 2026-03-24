@@ -36,7 +36,7 @@ public struct StatsBarView: View {
         .padding(.vertical, 6)
         .background(Color.black)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(red: 0.88, green: 0, blue: 0)).frame(height: 2)
+            Rectangle().fill(Color.black).frame(height: 2)
         }
     }
 

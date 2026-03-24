@@ -73,7 +73,7 @@ public struct ConfigView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.04, green: 0.04, blue: 0.04))
+        .background(Color.black)
     }
 
     private func configRow(_ label: String, _ text: Binding<String>, hint: String) -> some View {
