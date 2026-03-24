@@ -173,10 +173,8 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                 // Activity metric
                 self.engine.updateActivityMetric()
 
-                // Build mini-map CGImage from L1
-                let l1Count = 256 * 256
-                let l1Ptr = self.engine.l1SummaryBuffer.contents().bindMemory(to: Float.self, capacity: l1Count)
-                let image = self.buildMiniMapImage(l1Ptr: l1Ptr, count: l1Count)
+                // Build mini-map directly from soup content (matches shader's programBrightness)
+                let image = self.buildMiniMapFromSoup(soupPtr: ptr, population: pop, tapeLength: tape)
 
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
@@ -231,18 +229,39 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         frameCount += 1
     }
 
-    private func buildMiniMapImage(l1Ptr: UnsafePointer<Float>, count: Int) -> CGImage? {
+    /// Build mini-map by sampling soup content directly — matches the shader's programBrightness hash.
+    private func buildMiniMapFromSoup(soupPtr: UnsafePointer<UInt8>, population: Int, tapeLength: Int) -> CGImage? {
         let size = 256
+        let gw = engine.gridWidth
+        let gh = (population + gw - 1) / gw
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
-        for i in 0..<min(count, size * size) {
-            let ratio = l1Ptr[i]  // compression ratio [0, 1]: low = self-similar, high = random
-            // Brightness: low compression = bright (interesting), high = dark (noise)
-            let brightness = UInt8(max(0, min(255, (1.0 - ratio) * 255.0)))
-            pixels[i * 4] = brightness
-            pixels[i * 4 + 1] = brightness
-            pixels[i * 4 + 2] = brightness
-            pixels[i * 4 + 3] = 255
+
+        for py in 0..<size {
+            let row = py * gh / size
+            for px in 0..<size {
+                let col = px * gw / size
+                let programIdx = row * gw + col
+                let i = py * size + px
+
+                guard programIdx < population else {
+                    pixels[i * 4 + 3] = 255
+                    continue
+                }
+
+                // Same hash as shader: 4 weighted bytes
+                let base = programIdx * tapeLength
+                let q = tapeLength / 4
+                let h = UInt(soupPtr[base]) &+ UInt(soupPtr[base + q]) &* 7 &+
+                         UInt(soupPtr[base + q * 2]) &* 13 &+ UInt(soupPtr[base + q * 3]) &* 19
+                let brightness = UInt8(h & 255)
+
+                pixels[i * 4] = brightness
+                pixels[i * 4 + 1] = brightness
+                pixels[i * 4 + 2] = brightness
+                pixels[i * 4 + 3] = 255
+            }
         }
+
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
         return CGImage(
