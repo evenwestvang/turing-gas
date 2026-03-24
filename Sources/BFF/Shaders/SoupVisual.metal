@@ -70,8 +70,11 @@ fragment float4 soup_fragment(
 
     float pixelsPerProgram = params.screenWidth / params.viewScale;
 
-    // --- 8×8 byte grid view ---
-    if (pixelsPerProgram >= 8.0f) {
+    // --- Byte grid view (adapts to tape length: 8 cols, tapeLength/8 rows) ---
+    uint byteCols = 8u;
+    uint byteRows = params.tapeLength / byteCols;
+    float minPixels = float(max(byteCols, byteRows));
+    if (pixelsPerProgram >= minPixels) {
         float fx = fract(wx);
         float fy = fract(wy);
 
@@ -81,15 +84,16 @@ fragment float4 soup_fragment(
         }
 
         // Thin grid lines between byte cells
-        float gx = fract(fx * 8.0f);
-        float gy = fract(fy * 8.0f);
+        float gx = fract(fx * float(byteCols));
+        float gy = fract(fy * float(byteRows));
         if (gx < 0.06f || gy < 0.06f) {
             return float4(0.04f, 0.04f, 0.04f, 1.0f);
         }
 
-        uint byteCol = min(uint(fx * 8.0f), 7u);
-        uint byteRow = min(uint(fy * 8.0f), 7u);
-        uint byteIdx = byteRow * 8 + byteCol;
+        uint byteCol = min(uint(fx * float(byteCols)), byteCols - 1u);
+        uint byteRow = min(uint(fy * float(byteRows)), byteRows - 1u);
+        uint byteIdx = byteRow * byteCols + byteCol;
+        if (byteIdx >= params.tapeLength) return float4(0.0f, 0.0f, 0.0f, 1.0f);
 
         ulong offset = ulong(programIdx) * ulong(params.tapeLength) + ulong(byteIdx);
         return byteToColor(soup[offset]);

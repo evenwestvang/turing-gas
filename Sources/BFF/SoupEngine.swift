@@ -52,7 +52,9 @@ public final class SoupEngine {
     public init(
         pairingMode: PairingMode = .geometric,
         maxSteps: Int = SoupConfig.stepsDefault,
-        populationOverride: Int? = nil
+        populationOverride: Int? = nil,
+        executionMode: ExecutionMode = .competition,
+        tapeLength: Int = SoupConfig.tapeDefault
     ) throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw SoupError.noMetalDevice
@@ -73,7 +75,6 @@ public final class SoupEngine {
 
         // Configure population
         let availableMemory = ProcessInfo.processInfo.physicalMemory
-        let tapeLength = SoupConfig.tapeDefault
         let population: Int
         if let override = populationOverride {
             population = min(override, SoupConfig.maxPopulation(bytes: Int(availableMemory), tapeLength: tapeLength))
@@ -117,7 +118,8 @@ public final class SoupEngine {
             interactionsPerFrame: UInt32(interactions),
             gridWidth: UInt32(self.gridWidth),
             gridHeight: UInt32(gridHeight),
-            pairingMode: pairingMode.rawValue
+            pairingMode: pairingMode.rawValue,
+            executionMode: executionMode.rawValue
         )
         guard let paramsBuf = device.makeBuffer(bytes: &params, length: MemoryLayout<SoupParamsMetal>.stride, options: .storageModeShared) else {
             throw SoupError.bufferAllocationFailed(MemoryLayout<SoupParamsMetal>.stride)
@@ -138,7 +140,8 @@ public final class SoupEngine {
             tapeLength: tapeLength,
             stepsPerInteraction: maxSteps,
             interactionsPerFrame: interactions,
-            pairingMode: pairingMode
+            pairingMode: pairingMode,
+            executionMode: executionMode
         )
     }
 
@@ -296,7 +299,7 @@ public final class SoupEngine {
 
 }
 
-// Must match SoupParams in Metal exactly (7 uint32s, tightly packed)
+// Must match SoupParams in Metal exactly (8 uint32s, tightly packed)
 struct SoupParamsMetal {
     var population: UInt32
     var tapeLength: UInt32
@@ -305,6 +308,7 @@ struct SoupParamsMetal {
     var gridWidth: UInt32
     var gridHeight: UInt32
     var pairingMode: UInt32
+    var executionMode: UInt32
 }
 
 @Observable

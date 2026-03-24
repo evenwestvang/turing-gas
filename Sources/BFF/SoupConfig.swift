@@ -14,23 +14,39 @@ public enum PairingMode: UInt32, CaseIterable, CustomStringConvertible {
     }
 }
 
+public enum ExecutionMode: UInt32, CaseIterable, CustomStringConvertible {
+    case competition = 0   // Normal BFF: A's program executes on B's tape
+    case overwrite = 1     // No execution: A's tape copied directly onto B
+    case dual = 2          // Dual pointers: both tapes execute in interleaved lockstep
+
+    public var description: String {
+        switch self {
+        case .competition: return "competition"
+        case .overwrite: return "overwrite"
+        case .dual: return "dual"
+        }
+    }
+}
+
 public struct SoupConfig {
     public var population: Int
     public var tapeLength: Int
     public var stepsPerInteraction: Int
     public var interactionsPerFrame: Int
     public var pairingMode: PairingMode
+    public var executionMode: ExecutionMode
 
     public static let tapeDefault = 64
     /// Paper uses 2^13 = 8192 steps per interaction.
     public static let stepsDefault = 8192
 
-    public init(population: Int, tapeLength: Int, stepsPerInteraction: Int, interactionsPerFrame: Int, pairingMode: PairingMode = .geometric) {
+    public init(population: Int, tapeLength: Int, stepsPerInteraction: Int, interactionsPerFrame: Int, pairingMode: PairingMode = .geometric, executionMode: ExecutionMode = .competition) {
         self.population = population
         self.tapeLength = tapeLength
         self.stepsPerInteraction = stepsPerInteraction
         self.interactionsPerFrame = interactionsPerFrame
         self.pairingMode = pairingMode
+        self.executionMode = executionMode
     }
 
     /// Max soup buffer size: 10 GB. ~160M programs at 64 bytes/tape.

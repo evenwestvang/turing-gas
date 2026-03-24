@@ -3,11 +3,13 @@ import SwiftUI
 public struct ConfigView: View {
     @State private var populationText: String = "131072"
     @State private var maxStepsText: String = "8192"
-    @State private var selectedMode: PairingMode = .adjacent
+    @State private var tapeLengthText: String = "64"
+    @State private var selectedPairing: PairingMode = .adjacent
+    @State private var selectedExecution: ExecutionMode = .competition
 
-    let onStart: (Int, PairingMode, Int) -> Void
+    let onStart: (Int, PairingMode, Int, ExecutionMode, Int) -> Void
 
-    public init(onStart: @escaping (Int, PairingMode, Int) -> Void) {
+    public init(onStart: @escaping (Int, PairingMode, Int, ExecutionMode, Int) -> Void) {
         self.onStart = onStart
     }
 
@@ -27,29 +29,13 @@ public struct ConfigView: View {
             VStack(alignment: .leading, spacing: 16) {
                 configRow("POPULATION", $populationText, hint: "2^17=131072 (paper default)")
                 configRow("MAX STEPS", $maxStepsText, hint: "2^13=8192 (paper default)")
+                configRow("TAPE LENGTH", $tapeLengthText, hint: "64 (paper), 128/256 for dual")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PAIRING MODE")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(Color(white: 0.4))
-                    HStack(spacing: 8) {
-                        ForEach(PairingMode.allCases, id: \.rawValue) { mode in
-                            Button(action: { selectedMode = mode }) {
-                                Text(mode.description)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(selectedMode == mode ? Color(red: 0.88, green: 0, blue: 0) : Color(white: 0.15))
-                                    .foregroundColor(.white)
-                                    .cornerRadius(4)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                modeSelector("PAIRING MODE", PairingMode.allCases, selected: $selectedPairing)
+                modeSelector("EXECUTION MODE", ExecutionMode.allCases, selected: $selectedExecution)
             }
             .padding(.top, 32)
-            .frame(width: 320)
+            .frame(width: 400)
 
             Button(action: start) {
                 Text("START")
@@ -98,9 +84,36 @@ public struct ConfigView: View {
         }
     }
 
+    private func modeSelector<T: RawRepresentable & CaseIterable & CustomStringConvertible>(
+        _ label: String,
+        _ cases: T.AllCases,
+        selected: Binding<T>
+    ) -> some View where T.RawValue == UInt32 {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(Color(white: 0.4))
+            HStack(spacing: 8) {
+                ForEach(Array(cases), id: \.rawValue) { mode in
+                    Button(action: { selected.wrappedValue = mode }) {
+                        Text(mode.description)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(selected.wrappedValue.rawValue == mode.rawValue ? Color(red: 0.88, green: 0, blue: 0) : Color(white: 0.15))
+                            .foregroundColor(.white)
+                            .cornerRadius(4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private func start() {
         let pop = Int(populationText) ?? 131_072
         let steps = Int(maxStepsText) ?? 8192
-        onStart(pop, selectedMode, steps)
+        let tape = Int(tapeLengthText) ?? 64
+        onStart(pop, selectedPairing, steps, selectedExecution, tape)
     }
 }

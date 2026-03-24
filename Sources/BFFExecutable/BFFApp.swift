@@ -16,13 +16,15 @@ struct BFFApp: App {
                     Text("Error: \(error)")
                         .foregroundStyle(.red)
                 } else if !configured {
-                    ConfigView { population, pairingMode, maxSteps in
+                    ConfigView { population, pairingMode, maxSteps, executionMode, tapeLength in
                         configured = true
                         do {
                             let e = try SoupEngine(
                                 pairingMode: pairingMode,
                                 maxSteps: maxSteps,
-                                populationOverride: population
+                                populationOverride: population,
+                                executionMode: executionMode,
+                                tapeLength: tapeLength
                             )
                             print("BFF Soup initialized:")
                             print("  Population: \(e.config.population)")
@@ -30,6 +32,7 @@ struct BFFApp: App {
                             print("  Steps/interaction: \(e.config.stepsPerInteraction)")
                             print("  Interactions/frame: \(e.config.interactionsPerFrame)")
                             print("  Pairing mode: \(e.config.pairingMode)")
+                            print("  Execution mode: \(e.config.executionMode)")
                             print("  Soup buffer: \(e.config.population * e.config.tapeLength / (1024*1024)) MB")
                             engine = e
                         } catch {
