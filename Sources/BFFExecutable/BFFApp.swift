@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import BFF
 
 @main
@@ -6,6 +7,11 @@ struct BFFApp: App {
     @State private var engine: SoupEngine? = nil
     @State private var error: String? = nil
     @State private var configured = false
+
+    init() {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
 
     var body: some Scene {
         WindowGroup {
