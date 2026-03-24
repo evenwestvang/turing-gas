@@ -235,17 +235,12 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         let size = 256
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         for i in 0..<min(count, size * size) {
-            let ratio = l1Ptr[i]  // compression ratio [0, 1]
-            // Remap [0.75, 1.0] → [0, 1] to match shader compressionToColor
-            let t = max(Float(0), min(Float(1), (max(Float(0), min(Float(1), ratio)) - 0.75) * 4.0))
-            let s: Float = 1.0 - t
-            // Floor values match shader warmColor (dark red-brown, not black)
-            let r = UInt8(min((s * s * 0.6 + s * 0.4 + 0.07), 1.0) * 255)
-            let g = UInt8(min((s * s * s * 0.5 + s * s * 0.3 + 0.03), 1.0) * 255)
-            let b = UInt8((s * s * s * s * 0.3) * 255)
-            pixels[i * 4] = r
-            pixels[i * 4 + 1] = g
-            pixels[i * 4 + 2] = b
+            let ratio = l1Ptr[i]  // compression ratio [0, 1]: low = self-similar, high = random
+            // Brightness: low compression = bright (interesting), high = dark (noise)
+            let brightness = UInt8(max(0, min(255, (1.0 - ratio) * 255.0)))
+            pixels[i * 4] = brightness
+            pixels[i * 4 + 1] = brightness
+            pixels[i * 4 + 2] = brightness
             pixels[i * 4 + 3] = 255
         }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
