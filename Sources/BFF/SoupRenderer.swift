@@ -37,14 +37,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
             viewOffset: SIMD2<Float>(0, 0),
             viewScale: Float(gridWidth),
             zoomLevel: 0.0,
-            l1GridWidth: 256,
             screenWidth: 1024
         )
 
         super.init()
-
-        // Populate L1 before first frame so overview heatmap is ready immediately
-        engine.populateL1FromCPU()
 
         mtkView.delegate = self
         mtkView.device = engine.device
@@ -148,15 +144,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                 guard let self else { return }
 
                 // Flush GPU writes so CPU sees consistent soup data.
-                // Without this, Apple Silicon caches can serve stale data
-                // to CPU reads, causing partial/asymmetric L1 heatmaps.
                 if let syncCB = self.engine.commandQueue.makeCommandBuffer() {
                     syncCB.commit()
                     syncCB.waitUntilCompleted()
                 }
-
-                // Populate L1 from CPU sampling (reads ~10MB, not 10GB)
-                self.engine.populateL1FromCPU()
 
                 // CPU entropy tracker
                 let pop = self.engine.config.population
@@ -219,8 +210,6 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
 
         var params = visualParams
         renderEncoder.setFragmentBytes(&params, length: MemoryLayout<VisualParams>.stride, index: 1)
-        renderEncoder.setFragmentBuffer(engine.l1SummaryBuffer, offset: 0, index: 2)
-
         renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         renderEncoder.endEncoding()
 
@@ -285,6 +274,5 @@ struct VisualParams {
     var viewOffset: SIMD2<Float>
     var viewScale: Float
     var zoomLevel: Float
-    var l1GridWidth: UInt32
     var screenWidth: Float
 }

@@ -23,7 +23,6 @@ struct VisualParams {
     float2 viewOffset;
     float viewScale;
     float zoomLevel;
-    uint l1GridWidth;
     float screenWidth;
 };
 
@@ -52,8 +51,7 @@ static float programBrightness(device const uchar* soup, ulong base, uint tapeLe
 fragment float4 soup_fragment(
     VertexOut in [[stage_in]],
     device const uchar* soup [[buffer(0)]],
-    constant VisualParams& params [[buffer(1)]],
-    device const float* l1Summary [[buffer(2)]]
+    constant VisualParams& params [[buffer(1)]]
 ) {
     float2 uv = in.uv;
     float wx = params.viewOffset.x + uv.x * params.viewScale;
