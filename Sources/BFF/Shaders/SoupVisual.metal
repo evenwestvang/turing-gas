@@ -26,26 +26,22 @@ struct VisualParams {
     float screenWidth;
 };
 
-// Grayscale byte visualization — BFF instructions bright, others dark
+// BFF instruction colors — high contrast, wide luminance range on black.
+// + is "zero" (darkest). . is copy (brightest — replication signal).
 static float4 byteToColor(uchar byte) {
-    float v = float(byte) / 255.0f;
-    bool isBFF = (byte == 43 || byte == 45 || byte == 60 || byte == 62 ||
-                  byte == 123 || byte == 125 || byte == 46 || byte == 44 ||
-                  byte == 91 || byte == 93);
-    if (isBFF) {
-        float brightness = v * 0.3f + 0.7f;
-        return float4(brightness, brightness, brightness, 1.0f);
+    switch (byte) {
+        case 43:  return float4(0.15, 0.12, 0.10, 1.0);  // + (zero): near-black
+        case 45:  return float4(1.00, 0.25, 0.20, 1.0);  // - mutate: bright red
+        case 60:  return float4(0.15, 0.30, 0.80, 1.0);  // < head0 left: deep blue
+        case 62:  return float4(0.30, 0.95, 0.95, 1.0);  // > head0 right: bright cyan
+        case 123: return float4(0.55, 0.20, 0.80, 1.0);  // { head1 left: purple
+        case 125: return float4(1.00, 0.40, 0.65, 1.0);  // } head1 right: hot pink
+        case 46:  return float4(0.95, 1.00, 0.95, 1.0);  // . copy h0→h1: near-white
+        case 44:  return float4(0.20, 0.65, 0.55, 1.0);  // , copy h1→h0: teal
+        case 91:  return float4(1.00, 0.90, 0.15, 1.0);  // [ loop begin: bright yellow
+        case 93:  return float4(1.00, 0.55, 0.10, 1.0);  // ] loop end: orange
+        default:  return float4(0.08, 0.08, 0.08, 1.0);  // shouldn't appear
     }
-    float g = v * 0.3f + 0.01f;
-    return float4(g, g, g, 1.0f);
-}
-
-// Per-program hash for zoomed-out view — 4 weighted bytes for maximum variation
-static float programBrightness(device const uchar* soup, ulong base, uint tapeLength) {
-    uint q = tapeLength / 4;
-    uint h = uint(soup[base]) + uint(soup[base + q]) * 7u +
-             uint(soup[base + q * 2]) * 13u + uint(soup[base + q * 3]) * 19u;
-    return float(h & 255u) / 255.0f;
 }
 
 fragment float4 soup_fragment(
@@ -66,39 +62,15 @@ fragment float4 soup_fragment(
     uint programIdx = row * params.gridWidth + col;
     if (programIdx >= params.population) return float4(0.0f, 0.0f, 0.0f, 1.0f);
 
-    float pixelsPerProgram = params.screenWidth / params.viewScale;
-
-    // --- Byte grid view (adapts to tape length: 8 cols, tapeLength/8 rows) ---
+    // Map sub-program position to a byte index (8 cols × tapeLength/8 rows)
+    float fx = fract(wx);
+    float fy = fract(wy);
     uint byteCols = 8u;
     uint byteRows = params.tapeLength / byteCols;
-    float minPixels = float(max(byteCols, byteRows));
-    if (pixelsPerProgram >= minPixels) {
-        float fx = fract(wx);
-        float fy = fract(wy);
+    uint byteCol = min(uint(fx * float(byteCols)), byteCols - 1u);
+    uint byteRow = min(uint(fy * float(byteRows)), byteRows - 1u);
+    uint byteIdx = byteRow * byteCols + byteCol;
 
-        // Dark border around each program
-        if (fx < 0.04f || fx > 0.96f || fy < 0.04f || fy > 0.96f) {
-            return float4(0.12f, 0.12f, 0.12f, 1.0f);
-        }
-
-        // Thin grid lines between byte cells
-        float gx = fract(fx * float(byteCols));
-        float gy = fract(fy * float(byteRows));
-        if (gx < 0.06f || gy < 0.06f) {
-            return float4(0.04f, 0.04f, 0.04f, 1.0f);
-        }
-
-        uint byteCol = min(uint(fx * float(byteCols)), byteCols - 1u);
-        uint byteRow = min(uint(fy * float(byteRows)), byteRows - 1u);
-        uint byteIdx = byteRow * byteCols + byteCol;
-        if (byteIdx >= params.tapeLength) return float4(0.0f, 0.0f, 0.0f, 1.0f);
-
-        ulong offset = ulong(programIdx) * ulong(params.tapeLength) + ulong(byteIdx);
-        return byteToColor(soup[offset]);
-    }
-
-    // --- Per-program and zoomed-out: sample content directly ---
-    ulong base = ulong(programIdx) * ulong(params.tapeLength);
-    float b = programBrightness(soup, base, params.tapeLength);
-    return float4(b, b, b, 1.0f);
+    ulong offset = ulong(programIdx) * ulong(params.tapeLength) + ulong(byteIdx);
+    return byteToColor(soup[offset]);
 }

@@ -5,13 +5,14 @@ import Metal
 @Suite("Determinism")
 struct DeterminismTests {
 
-    /// Fill a buffer with deterministic pseudo-random data using a simple LCG.
+    /// Fill a buffer with deterministic random BFF instructions using a simple LCG.
+    private static let bffOpcodes: [UInt8] = [43, 44, 45, 46, 60, 62, 91, 93, 123, 125]
     private func fillDeterministic(_ buffer: MTLBuffer, seed: UInt32) {
         let ptr = buffer.contents().bindMemory(to: UInt8.self, capacity: buffer.length)
         var s = seed
         for i in 0..<buffer.length {
             s = s &* 1664525 &+ 1013904223  // Numerical Recipes LCG
-            ptr[i] = UInt8((s >> 16) & 0xFF)
+            ptr[i] = Self.bffOpcodes[Int((s >> 16) % 10)]
         }
     }
 
@@ -79,7 +80,7 @@ struct DeterminismTests {
         #expect(endHash1 != startHash1, "Soup unchanged after \(gens) generations")
 
         // Hard-coded gold standard — if this changes, the BFF logic changed
-        #expect(endHash1 == 11916558288977637781, "Competition gold standard changed: \(endHash1)")
+        #expect(endHash1 == 6440669023279758057, "Competition gold standard changed: \(endHash1)")
     }
 
     @Test("Dual mode: deterministic output for fixed input")
@@ -119,7 +120,7 @@ struct DeterminismTests {
         #expect(endHash1 == endHash2, "Dual mode not deterministic: \(endHash1) vs \(endHash2)")
         #expect(endHash1 != startHash1, "Soup unchanged after \(gens) generations")
 
-        #expect(endHash1 == 6829287423279579026, "Dual gold standard changed: \(endHash1)")
+        #expect(endHash1 == 11617776829613302289, "Dual gold standard changed: \(endHash1)")
     }
 
     @Test("Competition and dual produce different results")
@@ -189,6 +190,6 @@ struct DeterminismTests {
         let endHash2 = bufferHash(engine2.soupBuffer)
         #expect(endHash1 == endHash2, "128-byte dual not deterministic: \(endHash1) vs \(endHash2)")
 
-        #expect(endHash1 == 17226281361131283165, "Dual 128B gold standard changed: \(endHash1)")
+        #expect(endHash1 == 16594736591418968805, "Dual 128B gold standard changed: \(endHash1)")
     }
 }

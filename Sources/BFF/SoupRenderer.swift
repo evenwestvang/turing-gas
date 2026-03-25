@@ -9,6 +9,10 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
     private var frameCount: UInt64 = 0
     private var statsInFlight = false
 
+    // Frame recording
+    var recordingDir: String? = nil
+    private var recordedFrames: UInt64 = 0
+
     // Zoom/pan state
     var zoomLevel: Float = 0.0
     var panOffset: SIMD2<Float> = .zero
@@ -137,7 +141,7 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         }
 
         // CPU-based stats on background thread every 120 frames — no GPU contention
-        let shouldComputeStats = (frameCount == 0 || frameCount % 120 == 0) && !statsInFlight
+        let shouldComputeStats = (frameCount == 0 || frameCount % 30 == 0) && !statsInFlight
         if shouldComputeStats {
             statsInFlight = true
             DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -214,12 +218,66 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
         renderEncoder.endEncoding()
 
         commandBuffer.present(drawable)
+
+        // Frame recording: capture drawable to PNG
+        if let dir = recordingDir {
+            let tex = drawable.texture
+            let w = tex.width
+            let h = tex.height
+            let bytesPerRow = w * 4
+            let frameNum = recordedFrames
+            recordedFrames += 1
+
+            commandBuffer.addCompletedHandler { _ in
+                var pixels = [UInt8](repeating: 0, count: h * bytesPerRow)
+                tex.getBytes(&pixels, bytesPerRow: bytesPerRow,
+                             from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+                // BGRA → RGBA
+                for i in stride(from: 0, to: pixels.count, by: 4) {
+                    let b = pixels[i]; pixels[i] = pixels[i+2]; pixels[i+2] = b
+                }
+                let colorSpace = CGColorSpaceCreateDeviceRGB()
+                if let provider = CGDataProvider(data: Data(pixels) as CFData),
+                   let image = CGImage(width: w, height: h,
+                                       bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: bytesPerRow,
+                                       space: colorSpace,
+                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                       provider: provider,
+                                       decode: nil, shouldInterpolate: false,
+                                       intent: .defaultIntent) {
+                    let url = URL(fileURLWithPath: dir).appendingPathComponent(String(format: "frame_%06d.png", frameNum))
+                    if let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dest, image, nil)
+                        CGImageDestinationFinalize(dest)
+                    }
+                }
+            }
+        }
+
         commandBuffer.commit()
         frameCount += 1
     }
 
-    /// Build mini-map by sampling soup content directly — matches the shader's programBrightness hash.
+    /// Build mini-map by sampling the dominant BFF instruction per program — matches the shader's byteToColor.
     private func buildMiniMapFromSoup(soupPtr: UnsafePointer<UInt8>, population: Int, tapeLength: Int) -> CGImage? {
+        // BFF byte → RGBA (matches shader's byteToColor, scaled to 0-255)
+        func byteToRGBA(_ b: UInt8) -> (UInt8, UInt8, UInt8) {
+            switch b {
+            case 43:  return (38, 31, 26)     // + near-black
+            case 45:  return (255, 64, 51)    // - bright red
+            case 60:  return (38, 77, 204)    // < deep blue
+            case 62:  return (77, 242, 242)   // > bright cyan
+            case 123: return (140, 51, 204)   // { purple
+            case 125: return (255, 102, 166)  // } hot pink
+            case 46:  return (242, 255, 242)  // . near-white
+            case 44:  return (51, 166, 140)   // , teal
+            case 91:  return (255, 230, 38)   // [ bright yellow
+            case 93:  return (255, 140, 26)   // ] orange
+            default:  return (20, 20, 20)     // shouldn't appear
+            }
+        }
+
         let size = 256
         let gw = engine.gridWidth
         let gh = (population + gw - 1) / gw
@@ -237,16 +295,14 @@ final class SoupRenderer: NSObject, MTKViewDelegate {
                     continue
                 }
 
-                // Same hash as shader: 4 weighted bytes
+                // Sample center byte of program (same mapping as shader)
                 let base = programIdx * tapeLength
-                let q = tapeLength / 4
-                let h = UInt(soupPtr[base]) &+ UInt(soupPtr[base + q]) &* 7 &+
-                         UInt(soupPtr[base + q * 2]) &* 13 &+ UInt(soupPtr[base + q * 3]) &* 19
-                let brightness = UInt8(h & 255)
+                let centerByte = soupPtr[base + tapeLength / 2]
+                let (r, g, b) = byteToRGBA(centerByte)
 
-                pixels[i * 4] = brightness
-                pixels[i * 4 + 1] = brightness
-                pixels[i * 4 + 2] = brightness
+                pixels[i * 4] = r
+                pixels[i * 4 + 1] = g
+                pixels[i * 4 + 2] = b
                 pixels[i * 4 + 3] = 255
             }
         }

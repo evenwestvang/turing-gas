@@ -229,7 +229,19 @@ public struct InstructionFrequencyView: View {
         (123, "{"), (125, "}"), (46, "."), (44, ","),
         (91, "["), (93, "]")
     ]
-    private let hues: [Double] = [0, 36, 72, 108, 144, 180, 216, 252, 288, 324]
+    // Matches shader's byteToColor exactly
+    private static let colors: [Color] = [
+        Color(red: 0.15, green: 0.12, blue: 0.10),  // + near-black (zero)
+        Color(red: 1.00, green: 0.25, blue: 0.20),  // - bright red
+        Color(red: 0.15, green: 0.30, blue: 0.80),  // < deep blue
+        Color(red: 0.30, green: 0.95, blue: 0.95),  // > bright cyan
+        Color(red: 0.55, green: 0.20, blue: 0.80),  // { purple
+        Color(red: 1.00, green: 0.40, blue: 0.65),  // } hot pink
+        Color(red: 0.95, green: 1.00, blue: 0.95),  // . near-white (copy)
+        Color(red: 0.20, green: 0.65, blue: 0.55),  // , teal
+        Color(red: 1.00, green: 0.90, blue: 0.15),  // [ bright yellow
+        Color(red: 1.00, green: 0.55, blue: 0.10),  // ] orange
+    ]
 
     public init(frequencies: [UInt8: Int]) {
         self.frequencies = frequencies
@@ -248,7 +260,7 @@ public struct InstructionFrequencyView: View {
                             Spacer(minLength: 0)
                             if barHeight > 0 {
                                 Rectangle()
-                                    .fill(Color(hue: hues[i] / 360.0, saturation: 0.7, brightness: 0.8))
+                                    .fill(Self.colors[i])
                                     .frame(height: barHeight)
                                     .cornerRadius(1)
                             }

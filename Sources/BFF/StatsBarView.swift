@@ -1,20 +1,20 @@
 import SwiftUI
 
 public struct StatsBarView: View {
-    let generation: UInt64
+    let totalPairings: UInt64
     let population: Int
     let entropy: Double
     let activity: Double
     let maxSteps: Int
-    let genPerSec: Double
+    let pairingsPerSec: Double
 
-    public init(generation: UInt64, population: Int, entropy: Double, activity: Double, maxSteps: Int, genPerSec: Double) {
-        self.generation = generation
+    public init(totalPairings: UInt64, population: Int, entropy: Double, activity: Double, maxSteps: Int, pairingsPerSec: Double) {
+        self.totalPairings = totalPairings
         self.population = population
         self.entropy = entropy
         self.activity = activity
         self.maxSteps = maxSteps
-        self.genPerSec = genPerSec
+        self.pairingsPerSec = pairingsPerSec
     }
 
     public var body: some View {
@@ -26,8 +26,8 @@ public struct StatsBarView: View {
 
             Spacer()
 
-            statItem("GEN", "\(generation)")
-            statItem("GEN/S", String(format: "%.1f", genPerSec))
+            statItem("PAIRINGS", formatLargeNumber(Int(min(totalPairings, UInt64(Int.max)))))
+            statItem("PAIR/S", formatLargeNumber(Int(pairingsPerSec)))
             statItem("POP", formatLargeNumber(population))
             statItem("ENTROPY", String(format: "%.3f", entropy), color: entropy < 6.0 ? .green : .white)
             statItem("ACTIVITY", String(format: "%.0f / %d", activity, maxSteps), color: activity > Double(maxSteps) * 0.1 ? .green : .white)

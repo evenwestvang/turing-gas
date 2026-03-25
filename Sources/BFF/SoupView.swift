@@ -32,6 +32,7 @@ public struct SoupView: NSViewRepresentable {
 
         do {
             let renderer = try SoupRenderer(engine: engine, mtkView: mtkView)
+            renderer.recordingDir = engine.recordingDir
             context.coordinator.renderer = renderer
 
             mtkView.onScroll = { [weak renderer, weak mtkView] deltaY, point in

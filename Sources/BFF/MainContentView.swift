@@ -10,12 +10,12 @@ public struct MainContentView: View {
     public var body: some View {
         VStack(spacing: 0) {
             StatsBarView(
-                generation: engine.generation,
+                totalPairings: engine.totalPairings,
                 population: engine.config.population,
                 entropy: engine.entropyTracker.globalEntropy,
                 activity: engine.computationalActivity,
                 maxSteps: engine.config.stepsPerInteraction,
-                genPerSec: engine.generationsPerSecond
+                pairingsPerSec: engine.pairingsPerSecond
             )
 
             HStack(spacing: 0) {

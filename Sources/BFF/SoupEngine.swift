@@ -26,10 +26,18 @@ public final class SoupEngine {
 
     public let config: SoupConfig
 
-    /// Generation counter visible to SwiftUI — updated every 30 steps to reduce re-renders.
+    /// Total pairings (interactions) computed so far.
+    public private(set) var totalPairings: UInt64 = 0
+    @ObservationIgnored
+    private var _rawPairings: UInt64 = 0
+
+    /// Legacy generation counter (dispatch count, not biologically meaningful).
     public private(set) var generation: UInt64 = 0
     @ObservationIgnored
     private var _rawGeneration: UInt64 = 0
+
+    /// If set, frames are saved as PNGs to this directory.
+    public var recordingDir: String? = nil
 
     public let entropyTracker = EntropyTracker()
     public let zoomState = ZoomState()
@@ -39,12 +47,12 @@ public final class SoupEngine {
     public var computationalActivity: Double = 0.0
     /// Activity history for charting (activity % per stats update).
     public var activityHistory: [Double] = []
-    /// Generations per second (updated with stats).
-    public var generationsPerSecond: Double = 0.0
+    /// Pairings per second (the real throughput metric).
+    public var pairingsPerSecond: Double = 0.0
     @ObservationIgnored
-    private var lastGenTimestamp: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    private var lastPairingsTimestamp: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
     @ObservationIgnored
-    private var lastGenCount: UInt64 = 0
+    private var lastPairingsCount: UInt64 = 0
 
     // Grid dimensions for L1 population
     let gridWidth: Int
@@ -90,8 +98,13 @@ public final class SoupEngine {
         }
         self.soupBuffer = soupBuf
 
-        // Fill with random bytes
-        arc4random_buf(soupBuf.contents(), soupSize)
+        // Fill with random BFF instructions. Every byte is a valid opcode.
+        // + and - cycle within the instruction set, so non-BFF bytes never appear.
+        let bffOpcodes: [UInt8] = [43, 44, 45, 46, 60, 62, 91, 93, 123, 125]
+        let ptr = soupBuf.contents().bindMemory(to: UInt8.self, capacity: soupSize)
+        for i in 0..<soupSize {
+            ptr[i] = bffOpcodes[Int(arc4random_uniform(10))]
+        }
 
         // Seed buffer for PCG RNG — auto-tune interactions to keep GPU budget constant
         let interactions = SoupConfig.autoTuneInteractions(population: population, maxSteps: maxSteps)
@@ -111,6 +124,9 @@ public final class SoupEngine {
 
         // Params buffer
         let gridHeight = (population + self.gridWidth - 1) / self.gridWidth
+        var opts: UInt32 = 0
+        // Fixed budget compute enabled by default in competition mode
+        if executionMode == .competition { opts |= 1 }
         var params = SoupParamsMetal(
             population: UInt32(population),
             tapeLength: UInt32(tapeLength),
@@ -119,7 +135,8 @@ public final class SoupEngine {
             gridWidth: UInt32(self.gridWidth),
             gridHeight: UInt32(gridHeight),
             pairingMode: pairingMode.rawValue,
-            executionMode: executionMode.rawValue
+            executionMode: executionMode.rawValue,
+            options: opts
         )
         guard let paramsBuf = device.makeBuffer(bytes: &params, length: MemoryLayout<SoupParamsMetal>.stride, options: .storageModeShared) else {
             throw SoupError.bufferAllocationFailed(MemoryLayout<SoupParamsMetal>.stride)
@@ -160,6 +177,8 @@ public final class SoupEngine {
 
         _rawGeneration += 1
         generation = _rawGeneration
+        _rawPairings += UInt64(config.interactionsPerFrame)
+        totalPairings = _rawPairings
     }
 
     /// Read activity counts and compute average. Call from completion handler.
@@ -182,14 +201,14 @@ public final class SoupEngine {
         activityHistory.append(pct)
         if activityHistory.count > 1000 { activityHistory.removeFirst() }
 
-        // Gen/sec
+        // Pairings/sec
         let now = CFAbsoluteTimeGetCurrent()
-        let dt = now - lastGenTimestamp
+        let dt = now - lastPairingsTimestamp
         if dt > 0.1 {
-            let dg = Double(generation - lastGenCount)
-            generationsPerSecond = dg / dt
-            lastGenTimestamp = now
-            lastGenCount = generation
+            let dp = Double(totalPairings - lastPairingsCount)
+            pairingsPerSecond = dp / dt
+            lastPairingsTimestamp = now
+            lastPairingsCount = totalPairings
         }
     }
 
@@ -299,7 +318,7 @@ public final class SoupEngine {
 
 }
 
-// Must match SoupParams in Metal exactly (8 uint32s, tightly packed)
+// Must match SoupParams in Metal exactly (9 uint32s, tightly packed)
 struct SoupParamsMetal {
     var population: UInt32
     var tapeLength: UInt32
@@ -309,6 +328,7 @@ struct SoupParamsMetal {
     var gridHeight: UInt32
     var pairingMode: UInt32
     var executionMode: UInt32
+    var options: UInt32         // bit 0: fixedBudgetCompute (efficient programs spread more)
 }
 
 @Observable

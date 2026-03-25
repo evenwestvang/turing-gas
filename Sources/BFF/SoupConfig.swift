@@ -63,9 +63,10 @@ public struct SoupConfig {
     public static func autoTuneInteractions(population: Int, maxSteps: Int) -> Int {
         // Paper-style: one interaction per program per generation
         let target = population
-        // Hard cap: keep dispatch under ~10ms (allows many gens/frame at 30+ fps)
-        let maxBudget = 1_000_000_000  // 1B step-evaluations ≈ 5-10ms on M4 Max
-        let maxFromBudget = max(1, maxBudget / maxSteps)  // 122K at 8192 steps
+        // Hard cap: keep dispatch under ~10ms per generation (targets 60fps with headroom).
+        // With bracket table optimization, ~1μs per interaction at 8192 steps.
+        let maxBudget = 100_000_000  // 100M step-evaluations ≈ 10ms on M4 Max
+        let maxFromBudget = max(1, maxBudget / maxSteps)  // ~12K at 8192 steps
         let maxFromPopulation = population / 2
         return min(target, min(maxFromBudget, maxFromPopulation))
     }
